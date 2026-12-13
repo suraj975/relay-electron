@@ -5,6 +5,33 @@ const fs = require("node:fs"),
   os = require("node:os"),
   path = require("node:path");
 const { scan, event } = require("../app/catalog.cjs");
+test("automatic terminals report unknown activity and yield to a matching feed", (t) => {
+  const h = home(t);
+  const shell = {
+    id: "win-55-900000",
+    title: "Command Prompt",
+    host: "Windows Terminal",
+    started: 900000,
+  };
+  const read = () => scan(h, new Map(), 1000000, [shell]).rows;
+  const [row] = read();
+  assert.equal(row.status, "Unknown");
+  assert.equal(row.project, "Terminal");
+  assert.equal(row.link, undefined);
+  fs.writeFileSync(
+    path.join(h, ".relay/providers/job.json"),
+    JSON.stringify({
+      provider: "Terminal",
+      id: shell.id,
+      title: "Build",
+      status: "running",
+      updatedAt: 1000,
+    }),
+  );
+  assert.equal(read().length, 1);
+  assert.equal(read()[0].title, "Build");
+  assert.equal(scan(h, new Map(), 1000000, []).rows[0].status, "Running");
+});
 function home(t, beforeCleanup) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), "relay-catalog-"));
   for (const d of [".claude/sessions", ".codex/sessions", ".relay/providers"])

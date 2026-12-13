@@ -2,7 +2,7 @@
 
 [![Desktop tests](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml/badge.svg?branch=feature%2Fwindows-integrations)](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations)
 
-**Windows development branch** · [Agent handoff and acceptance tests](WINDOWS_HANDOFF.md). Direct Allow/Deny and automatic terminal discovery are still open. To try the current preview, sign in to GitHub, open the latest successful [branch build](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations), and download **RelayDesktop-Windows-x64** under Artifacts. Extract the entire ZIP and launch `RelayDesktop.exe`. This portable build is unsigned. The ZIP expires after 14 days.
+**Windows development branch** · [Verification and remaining live checks](WINDOWS_HANDOFF.md). The preview includes automatic shell discovery and optional permission callbacks. To try it, sign in to GitHub, open the latest successful [branch build](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations), and download **RelayDesktop-Windows-x64** under Artifacts. Extract the entire ZIP and launch `RelayDesktop.exe`. This portable build is unsigned. The ZIP expires after 14 days.
 
 Follow local Claude Code and Codex sessions from a single window. Filter by project, see who needs input, and open supported sessions in the original tool. This is a separate Electron app for macOS, Windows and Linux. The [native Mac edition](https://github.com/suraj975/relay-macos) also offers direct approval routing and deeper terminal integration.
 
@@ -45,12 +45,33 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 **Show dock** opens a small floating session list. Drag the dotted handle to either side. Choose a robot to return to its details. Window positioning depends on your desktop environment.
 
+## Windows permissions (optional preview)
+
+Permission buttons are off by default. Only use this feature with trusted software under your Windows account. A process with access to your private Relay files can act as a hook. Review the full action in the details panel before deciding. Action text may contain sensitive data.
+
+From the source checkout with Node.js 22.12+ installed, run just the command for the provider you want. Keep Node installed for the portable app too. This setup targets the default user profiles.
+
+```powershell
+npm.cmd run permissions -- claude enable
+npm.cmd run permissions -- codex enable
+```
+
+Setup adds a command to `~/.claude/settings.json` or `~/.codex/hooks.json` and stores a versioned client and a per-provider key under `~/.relay/permissions`. Restart Relay and the provider. Inspect the hook in the provider and use Codex CLI's `/hooks` to review and trust it. Repeat setup after updating the hook or moving Node. To revoke access, replace `enable` with `disable` for that provider and restart both apps. This removes the hook and key. Inactive client scripts can remain on disk.
+
+The preview handles [Claude Code PermissionRequest](https://code.claude.com/docs/en/hooks#permissionrequest) for Bash, PowerShell, Write and Edit, and [Codex PermissionRequest](https://developers.openai.com/codex/hooks/#permissionrequest) for Bash and apply_patch. Codex needs a matching session and current turn with an explicit user reviewer in a local transcript. Missing, ambiguous or automatic review stays in Codex. Requests over 256 KiB, unsupported tools and unverifiable turns also stay in the provider.
+
+Open **Needs you** in Overview or the dock. **Allow once** and **Deny** answer only that request. **Open in provider** hands it back before attempting a deep link. **Review in provider** hands it back when no link is known. On exit, disconnect or a 45-second timeout Relay sends no decision. Closing the detail panel leaves the request pending. The main process keeps requests in memory and authenticates the local named pipe. Demo mode never connects.
+
+## Windows terminals
+
+Relay periodically checks shell process names, start times, owners, parent IDs and console visibility for your current Windows session. It recognizes PowerShell and Command Prompt in visible consoles and identifiable Windows Terminal tabs. **Unknown** means Relay can see the shell but cannot tell whether it is busy. No shell history, command lines, environment or screen contents are collected. Tab focus, pane layout, WSL and remote shells are unsupported. Restricted CIM access, hidden windows and other terminal hosts can prevent discovery.
+
 ## Local data and limits
 
 - Sign in through Claude Code or Codex. Relay has no account, cloud service or telemetry. Live mode reads Claude Code process records from `~/.claude/sessions` and recent Codex thread metadata and logs under `~/.codex`. It needs local file access. Provider formats can change. Missing sessions, status estimates, and delayed or missed prompts are possible.
-- Only the first field of a structured Codex question is previewed. Answer questions and grant or deny permissions in the provider. This preview never edits provider settings. Questions and project names may be visible when screen sharing.
+- Only the first field of a structured Codex question is previewed. Answer questions in the provider. Questions and project names may be visible when screen sharing. Only the explicit permission setup commands edit provider settings.
 - Windows users running tools inside WSL or anyone using a remote host may have a different home directory. Relay monitors the home of the account that started it.
-- Other tools and terminal jobs can publish one JSON file per job in `~/.relay/providers/` with an ID, title, status, working directory and Unix timestamp in seconds. Example fields follow. Replace the timestamp with the current time and refresh before the TTL expires. Terminal discovery in this build requires this opt-in feed.
+- Other tools and terminal jobs can publish one JSON file per job in `~/.relay/providers/` with an ID, title, status, working directory and Unix timestamp in seconds. Replace the timestamp below with the current time and refresh before the TTL expires. A Terminal feed with the exact ID `win-<pid>-<creation time in Unix milliseconds>` replaces its automatic shell row while fresh.
 
 ```json
 {"provider":"Terminal","id":"build-12","title":"Compile assets","status":"running","cwd":"/projects/demo","updatedAt":1797150000,"ttl":120}

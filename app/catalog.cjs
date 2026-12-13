@@ -54,7 +54,7 @@ function alive(pid) {
     return e.code === "EPERM";
   }
 }
-const active = ["Running", "Idle", "Needs you", "Failed", "Finished"];
+const active = ["Running", "Idle", "Needs you", "Failed", "Finished", "Unknown"];
 function phase(input) {
   const p = String(input).toLowerCase();
   if (
@@ -222,7 +222,7 @@ function follow(file, cache) {
   }
   return s;
 }
-function scan(home, cache = new Map(), now = Date.now()) {
+function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
   const result = new Map(),
     warnings = [],
     seen = new Set();
@@ -312,6 +312,11 @@ function scan(home, cache = new Map(), now = Date.now()) {
     }
   }
   for (const file of cache.keys()) if (!seen.has(file)) cache.delete(file);
+  // A matching manual feed supplies richer, explicit job metadata.
+  for (const t of terminals)
+    add("Terminal", t.id, t.title, "", "Unknown", t.started, {
+      host: t.host,
+    });
   const dir = path.join(home, ".relay", "providers");
   for (const f of files(dir).filter((n) => n.endsWith(".json"))) {
     const v = json(dir, f);

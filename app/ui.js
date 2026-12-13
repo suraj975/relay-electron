@@ -1,6 +1,13 @@
 "use strict";
 const $ = (q) => document.querySelector(q);
-const states = ["Needs you", "Failed", "Running", "Finished", "Idle"];
+const states = [
+  "Needs you",
+  "Failed",
+  "Running",
+  "Finished",
+  "Idle",
+  "Unknown",
+];
 const dock = new URLSearchParams(location.search).get("mode") === "dock";
 let snapshot,
   view = "overview",
@@ -29,7 +36,7 @@ function bot(r) {
   b.append(
     el("i", "face"),
     el("i", "feet"),
-    el("i", "badge", ["?", "!", "≋", "✓", "z"][states.indexOf(r.status)]),
+    el("i", "badge", ["?", "!", "≋", "✓", "z", "–"][states.indexOf(r.status)]),
   );
   return b;
 }
@@ -41,11 +48,51 @@ function age(time) {
       ? Math.floor(d / 60) + "m"
       : Math.floor(d / 3600) + "h";
 }
+function permissionPanel(panel, r) {
+  const { cwd, tool, input } = r.approval;
+  const actions = el("div", "decisions");
+  // Capture this request's immutable ID, never the current selection.
+  function action(label, cls, behavior) {
+    return btn(label, cls, async () => {
+      for (const b of actions.children) b.disabled = true;
+      const ok =
+        behavior === "open"
+          ? await relay.act("open", r.id)
+          : await relay.decide(r.id, behavior);
+      if (!ok)
+        $("#notice").textContent =
+          "Request unavailable. Check the original provider.";
+    });
+  }
+  actions.append(
+    action("Deny", "deny", "deny"),
+    action("Allow once", "primary", "allow"),
+    action(
+      r.link ? "↗ Open in provider" : "Review in provider",
+      "",
+      r.link ? "open" : "defer",
+    ),
+  );
+  panel.append(
+    el("h4", "", "Working directory"),
+    el("pre", "folder", cwd),
+    el("h4", "", "Requested action · " + tool),
+    el("pre", "payload", input),
+    el(
+      "p",
+      "muted",
+      "Returns to the provider at " +
+        new Date(r.approval.expires).toLocaleTimeString(),
+    ),
+    actions,
+  );
+}
 function detail(id) {
   selected = id;
   const r = snapshot.rows.find((r) => r.id === id);
   const panel = $("#details");
   if (!r) {
+    panel.replaceChildren();
     $("dialog").close();
     return;
   }
@@ -54,12 +101,23 @@ function detail(id) {
     el("h2", "", r.title),
     el("p", "muted", r.project + "   /   " + r.provider + "   /   " + r.status),
   );
+  if (r.host)
+    panel.append(
+      el(
+        "p",
+        "muted",
+        r.host +
+          " · Activity unknown · Started " +
+          new Date(r.time).toLocaleString(),
+      ),
+    );
   if (r.question) {
     panel.append(el("h3", "", r.question));
     for (const option of r.choices || [])
       panel.append(el("p", "option", option));
   }
-  if (r.link) {
+  if (r.approval && !snapshot.demo) permissionPanel(panel, r);
+  else if (r.link) {
     panel.append(
       btn("Open in " + r.provider + "  ↗", "primary", async () => {
         if (!(await relay.act("open", r.id)))
@@ -271,14 +329,14 @@ function render() {
         const info = el("span", "info");
         info.append(
           el("b", "", r.title),
-          el("small", "", r.question || r.project),
+          el("small", "", r.question || r.host || r.project),
         );
         b.append(
           bot(r),
           info,
           el("span", "provider", r.provider),
           el("span", "status", r.status),
-          el("small", "age", age(r.time)),
+          el("small", "age", r.host ? "—" : age(r.time)),
           el("span", "arrow", "›"),
         );
         body.append(b);
@@ -317,6 +375,7 @@ if (dock) {
   $("#toggle").onclick = () => relay.act("dock");
   $("#close").onclick = () => $("dialog").close();
   $("dialog").onclose = () => {
+    $("#details").replaceChildren();
     selected = "";
   };
   relay.focus((id) => {
@@ -332,8 +391,18 @@ function receive(next) {
   const old = snapshot;
   snapshot = next;
   if (!old || JSON.stringify(old) !== JSON.stringify(next)) {
+    const incoming = next.rows.some(
+      (r) => r.approval && !old?.rows.some((prev) => prev.id === r.id),
+    );
     render();
-    if (selected) detail(selected);
+    if (incoming && (dock || view === "overview"))
+      $(dock ? ".rail" : "#content").scrollTop = 0;
+    if (
+      selected &&
+      JSON.stringify(old?.rows.find((r) => r.id === selected)) !==
+        JSON.stringify(next.rows.find((r) => r.id === selected))
+    )
+      detail(selected);
   }
 }
 relay.observe(receive);

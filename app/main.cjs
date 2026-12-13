@@ -24,6 +24,7 @@ app.setName("Relay Desktop");
 let win,
   dock,
   worker,
+  broker,
   ready = false;
 const windows = new Set();
 const settingsFile = path.join(app.getPath("userData"), "dock.json");
@@ -70,7 +71,15 @@ function update(next) {
   broadcast();
 }
 function snapshot() {
-  return { ...data, events, demo, ready, showDock: settings.on };
+  return {
+    ...data,
+    rows: broker?.rows(data.rows) ?? data.rows,
+    warnings: data.warnings.concat(broker?.warnings ?? []),
+    events,
+    demo,
+    ready,
+    showDock: settings.on,
+  };
 }
 function broadcast() {
   for (const w of windows)
@@ -151,6 +160,16 @@ function trust(e) {
   );
 }
 ipcMain.handle("read", (e) => (trust(e) ? snapshot() : null));
+ipcMain.handle("decision", (e, id, behavior) => {
+  if (
+    !trust(e) ||
+    e.sender !== win?.webContents ||
+    demo ||
+    !["allow", "deny", "defer"].includes(behavior)
+  )
+    return false;
+  return broker?.decide(id, behavior) ?? false;
+});
 ipcMain.handle("action", async (e, type, id) => {
   if (!trust(e)) return false;
   if (type === "dock") {
@@ -180,8 +199,13 @@ ipcMain.handle("action", async (e, type, id) => {
     reveal(id);
     return true;
   }
-  const row = data.rows.find((r) => r.id === id);
+  const row = snapshot().rows.find((r) => r.id === id);
   if (type === "open" && row?.link && !demo) {
+    if (
+      row.approval &&
+      (e.sender !== win?.webContents || !broker.decide(id, "defer"))
+    )
+      return false;
     try {
       await shell.openExternal(row.link);
       return true;
@@ -224,6 +248,8 @@ async function verify(w) {
     'document.querySelector("#overview").click();document.querySelector(".session").click()',
   );
   assert(await run('document.querySelector("dialog").open'));
+  assert(await run('!document.querySelector(".decisions")'));
+  assert.equal(await run('relay.decide("sample-0","allow")'), false);
   toggleDock(true);
   for (let n = 0; n < 50 && dock.webContents.isLoading(); n++) await delay(100);
   await delay(500);
@@ -247,6 +273,11 @@ app
     session.defaultSession.setPermissionCheckHandler(() => false);
     if (demo) update(require("./demo.cjs")());
     else {
+      if (process.platform === "win32" && !scanCheck)
+        broker = require("./permissions.cjs").permissions(
+          os.homedir(),
+          broadcast,
+        );
       worker = new Worker(path.join(__dirname, "worker.cjs"), {
         workerData: os.homedir(),
       });
@@ -299,6 +330,7 @@ app
     app.exit(1);
   });
 app.on("will-quit", () => {
+  broker?.close();
   globalShortcut.unregisterAll();
   worker?.terminate();
 });

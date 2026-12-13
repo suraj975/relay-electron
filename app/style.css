@@ -213,6 +213,7 @@ time {
 .tone3 {
   --tone: #c9aeff;
 }
+.tone5,
 .tone4 {
   --tone: #9eb8e3;
 }
@@ -494,6 +495,32 @@ dialog {
 }
 dialog::backdrop {
   background: #0009;
+}
+dialog:has(.decisions) {
+  width: min(680px, 85vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+#details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #10131b;
+  border-radius: 8px;
+  padding: 12px;
+  user-select: text;
+}
+.payload {
+  max-height: 35vh;
+  overflow: auto;
+}
+.decisions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.deny {
+  color: #ffaaa7;
 }
 .primary {
   color: #0c241c;

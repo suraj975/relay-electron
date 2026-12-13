@@ -2,7 +2,21 @@
 
 Work in [suraj975/relay-electron](https://github.com/suraj975/relay-electron/tree/feature/windows-integrations) on `feature/windows-integrations`. Keep changes on this branch. Leave `main` and the native macOS repository alone.
 
-The starting build can display local Claude Code and Codex sessions, preview structured questions and read opt-in terminal feeds. Both features below still need implementation and live Windows testing.
+The branch implements opt-in permission callbacks and automatic Windows terminal discovery. See [setup and removal](README.md#windows-permissions-optional-preview). The remaining acceptance work is live provider validation.
+
+## Windows verification record
+
+Local x64 checks used Node.js 22.24.0 and Electron 45.7.0. Installed CLI versions were Codex 0.177.0 and Claude Code 2.1.341. Version detection alone does not establish end-to-end support.
+
+| Check | Result |
+| --- | --- |
+| Unit and integration suite | 14 passed, including temporary configuration round trips, authenticated callback routing, stale IDs, concurrency, cancellation, timeout, shutdown, reviewer changes, terminal identities and feed merging |
+| Development and packaged smoke | Passed with fictional sessions, including demo isolation, filters, rooms, timeline and dock |
+| Development and packaged Windows UI | Temporary user profiles and real Node hook processes with synthetic inputs. Both providers returned allow, deny and no decision on handoff. Dock decisions and repeated clicks were rejected. The external URL handler was stubbed. |
+| Windows Terminal | Real Windows PowerShell and cmd tabs running timed jobs appeared in both builds. Separate adapter checks observed two shells, then one, then zero as tabs exited. |
+| Outstanding | Signed-in CLI and desktop prompts, real file allow/deny, provider deep links, standalone classic consoles and restart with surviving tabs. Live settings were left untouched. WSL, remote sessions and pane focus are unsupported. |
+
+The checklist below covers the remaining live checks and future regression runs. Use the named provider's opt-in command only after the user consents. Turn it off after testing unless the user requests otherwise.
 
 ## Set up the machine
 
