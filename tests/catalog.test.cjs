@@ -5,11 +5,15 @@ const fs = require("node:fs"),
   os = require("node:os"),
   path = require("node:path");
 const { scan, event } = require("../app/catalog.cjs");
-function home(t) {
+function home(t, beforeCleanup) {
   const h = fs.mkdtempSync(path.join(os.tmpdir(), "relay-catalog-"));
   for (const d of [".claude/sessions", ".codex/sessions", ".relay/providers"])
     fs.mkdirSync(path.join(h, d), { recursive: true });
-  t.after(() => fs.rmSync(h, { force: true, recursive: true }));
+  t.after(() => {
+    // Windows keeps the SQLite file locked until the writer closes.
+    beforeCleanup?.();
+    fs.rmSync(h, { force: true, recursive: true });
+  });
   return h;
 }
 test("empty home, active Claude, waiting, terminal and expired event", (t) => {
@@ -45,12 +49,12 @@ test("empty home, active Claude, waiting, terminal and expired event", (t) => {
   assert.equal(scan(h, new Map(), 1032000).rows.length, 0);
 });
 test("Codex SQLite discovery, partial writes, questions, completion, reply and archive", (t) => {
-  const h = home(t),
+  let db;
+  const h = home(t, () => db?.close()),
     cache = new Map();
   const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
   const f = path.join(h, ".codex/sessions", id + ".jsonl");
-  const db = new DatabaseSync(path.join(h, ".codex/state_5.sqlite"));
-  t.after(() => db.close());
+  db = new DatabaseSync(path.join(h, ".codex/state_5.sqlite"));
   db.exec(
     "CREATE TABLE threads (id text,title text,cwd text,rollout_path text,updated_at integer,source text,archived integer)",
   );
