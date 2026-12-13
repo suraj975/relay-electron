@@ -1,6 +1,8 @@
 # Relay Desktop · Electron preview
 
-[![Desktop tests](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml/badge.svg)](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml)
+[![Desktop tests](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml/badge.svg?branch=feature%2Fwindows-integrations)](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations)
+
+**Windows development branch** · [Agent handoff and acceptance tests](WINDOWS_HANDOFF.md). Direct Allow/Deny and automatic terminal discovery are still open. To try the current preview, sign in to GitHub, open the latest successful [branch build](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations), and download **RelayDesktop-Windows-x64** under Artifacts. Extract the entire ZIP and launch `RelayDesktop.exe`. This portable build is unsigned. The ZIP expires after 14 days.
 
 Follow local Claude Code and Codex sessions from a single window. Filter by project, see who needs input, and open supported sessions in the original tool. This is a separate Electron app for macOS, Windows and Linux. The [native Mac edition](https://github.com/suraj975/relay-macos) also offers direct approval routing and deeper terminal integration.
 
@@ -11,7 +13,7 @@ Follow local Claude Code and Codex sessions from a single window. Filter by proj
 Install Git and Node.js 22.12 or newer. Node 24 is recommended. A network connection is needed to download Electron and dependencies.
 
 ```sh
-git clone https://github.com/suraj975/relay-electron.git
+git clone --branch feature/windows-integrations https://github.com/suraj975/relay-electron.git
 cd relay-electron
 npm ci
 npm run demo

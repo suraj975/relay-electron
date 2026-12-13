@@ -124,3 +124,49 @@ test("plain messages cannot raise approvals and cancelled requests clear", () =>
   event(s, { type: "event_msg", payload: { type: "turn_aborted" } });
   assert.equal(s.request, null);
 });
+
+test("terminal feed cannot impersonate a provider or supply approval controls", (t) => {
+  const h = home(t);
+  const file = path.join(h, ".relay/providers/build.json");
+  const feed = {
+    id: "demo",
+    title: "Build",
+    status: "awaiting_approval",
+    updatedAt: 1000,
+    link: "file:///demo",
+    approval: { id: "fake" },
+    choices: ["Allow", "Deny"],
+  };
+  for (const provider of ["Codex", "Claude Code", "Terminal"]) {
+    fs.writeFileSync(file, JSON.stringify({ ...feed, provider }));
+    const [row] = scan(h, new Map(), 1001000).rows;
+    assert.equal(row.provider, provider === "Terminal" ? "Terminal" : "Custom");
+    assert.equal(row.status, "Needs you");
+    assert.equal(row.link, undefined);
+    assert.equal(row.approval, undefined);
+    assert.equal(row.choices, undefined);
+  }
+});
+
+test("a logged Codex command under automatic review is never an input request", () => {
+  const state = { status: "Running" };
+  event(state, {
+    type: "turn_context",
+    payload: { turn_id: "demo", approvals_reviewer: "auto_review" },
+  });
+  event(state, {
+    type: "response_item",
+    payload: {
+      type: "function_call",
+      name: "exec_command",
+      call_id: "demo",
+      arguments: JSON.stringify({
+        cmd: "echo demo",
+        sandbox_permissions: "require_escalated",
+        justification: "Allow this command?",
+      }),
+    },
+  });
+  assert.equal(state.status, "Running");
+  assert.equal(state.request, undefined);
+});

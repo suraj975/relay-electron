@@ -1,7 +1,7 @@
 name: Desktop
 on:
   push:
-    branches: [main]
+    branches: [main, feature/windows-integrations]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -27,3 +27,18 @@ jobs:
       - run: npm run package
       - if: runner.os != 'Linux'
         run: npm run smoke
+      - name: Verify the packaged Windows app with fictional sessions
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path '.\dist\RelayDesktop-win32-x64\RelayDesktop.exe' -ErrorAction Stop
+          $app = Start-Process -FilePath $exe.Path -ArgumentList '--smoke' -PassThru -Wait
+          if ($app.ExitCode -ne 0) { throw "Packaged smoke test exited with $($app.ExitCode)" }
+      - name: Share the tested Windows preview
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/feature/windows-integrations'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RelayDesktop-Windows-x64
+          path: dist/RelayDesktop-win32-x64/
+          if-no-files-found: error
+          retention-days: 14
