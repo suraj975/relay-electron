@@ -9,6 +9,7 @@ const states = [
   "Unknown",
 ];
 let snapshot,
+  pendingFocus,
   view = "overview",
   project = "",
   status = "",
@@ -342,27 +343,36 @@ function render() {
     $("#details").replaceChildren();
     selected = "";
   };
-  relay.focus((id) => {
-    if (id?.scope) {
-      $("dialog").close();
-      view = id.scope === "history" ? "timeline" : "overview";
-      status = id.scope === "inbox" ? "Needs you" : "";
-      project = "";
-      query = id.query.trim().toLowerCase();
-      $("#search").value = id.query;
-      render();
-      $("#content").scrollTop = 0;
-    } else if (id === "search") $("#search").focus();
-    else if (id) detail(id);
-  });
+  relay.focus(focusSession);
   window.onkeydown = (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "f") $("#search").focus();
   };
+}
+function focusSession(id) {
+  if (!snapshot) {
+    pendingFocus = id;
+    return;
+  }
+  if (id?.scope) {
+    $("dialog").close();
+    view = id.scope === "history" ? "timeline" : "overview";
+    status = id.scope === "inbox" ? "Needs you" : "";
+    project = "";
+    query = id.query.trim().toLowerCase();
+    $("#search").value = id.query;
+    render();
+    $("#content").scrollTop = 0;
+  } else if (id === "search") $("#search").focus();
+  else if (id) detail(id);
 }
 function receive(next) {
   if (!next) return;
   const old = snapshot;
   snapshot = next;
+  if (pendingFocus) {
+    focusSession(pendingFocus);
+    pendingFocus = null;
+  }
   if (!old || JSON.stringify(old) !== JSON.stringify(next)) {
     const incoming = next.rows.some(
       (r) => r.approval && !old?.rows.some((prev) => prev.id === r.id),

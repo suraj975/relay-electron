@@ -89,12 +89,25 @@ function rail(rows) {
         ? r.title
         : r.project;
     const canvas = document.createElement("canvas");
-    b.append(canvas, element("small", "", caption));
+    const label = element("small", "", caption);
+    b.append(canvas, label);
     b.title = [r.provider, r.title, r.status, r.question]
       .filter(Boolean)
       .join(" · ");
     b.setAttribute("aria-label", b.title);
-    b.onclick = () => relay.act("show", r.id);
+    b.title += "\nRight-click for details";
+    b.oncontextmenu = (event) => {
+      event.preventDefault();
+      relay.act("details", r.id);
+    };
+    b.onclick = async () => {
+      const opened = await relay.act("jump", r.id);
+      if (opened) return;
+      label.textContent = r.link ? "Can't open" : "No link";
+      setTimeout(() => {
+        label.textContent = caption;
+      }, 2200);
+    };
     area.append(b);
     if (focused === r.id) b.focus({ preventScroll: true });
     return { canvas, b, row: r, seed: i * 1.27 };

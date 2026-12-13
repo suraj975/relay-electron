@@ -17,6 +17,8 @@ const { Worker } = require("node:worker_threads");
 const smoke = process.argv.includes("--smoke");
 const demo = smoke || process.argv.includes("--demo");
 const scanCheck = process.argv.includes("--scan-check");
+const trayMode = process.platform === "win32" && !demo && !scanCheck;
+let quitting = false;
 if (smoke || scanCheck)
   app.setPath(
     "userData",
@@ -206,7 +208,7 @@ function switcher(beside = false) {
 function options() {
   Menu.buildFromTemplate([
     { label: "Find a session", click: () => switcher(true) },
-    { label: "All sessions", click: () => reveal() },
+    { label: "All sessions", click: () => reveal({ scope: "all", query: "" }) },
     { type: "separator" },
     {
       label: "Show dock",
@@ -253,12 +255,44 @@ function toggleDock(on) {
   save();
   broadcast();
 }
+function createStudio() {
+  const studio = windowFor("studio");
+  if (trayMode) {
+    studio.on("minimize", () => studio.hide());
+    studio.on("close", (e) => {
+      if (quitting) return;
+      e.preventDefault();
+      studio.hide();
+    });
+  }
+  studio.on("closed", () => {
+    win = null;
+    if (!trayMode) app.quit();
+  });
+  return studio;
+}
 function reveal(id) {
   picker?.hide();
+  if (!win) {
+    win = createStudio();
+    // The first dock action can arrive before Studio has registered its IPC listeners.
+    win.once("ready-to-show", () => reveal(id));
+    return;
+  }
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
   if (id) win.webContents.send("focus-session", id);
+}
+const navigation = require("./navigation.cjs");
+function openProvider(row) {
+  return navigation.openProvider(row, {
+    demo,
+    hasHandler: (link) =>
+      !trayMode || !!app.getApplicationNameForProtocol(link),
+    defer: (id) => broker?.decide(id, "defer"),
+    open: (link) => shell.openExternal(link),
+  });
 }
 function trust(e) {
   return [...windows].some(
@@ -281,6 +315,19 @@ ipcMain.handle("decision", (e, id, behavior) => {
 });
 ipcMain.handle("action", async (e, type, id) => {
   if (!trust(e)) return false;
+  if (
+    e.sender === dock?.webContents &&
+    (type === "jump" || type === "details")
+  ) {
+    const row = snapshot().rows.find((r) => r.id === id);
+    if (!row) return false;
+    picker?.hide();
+    if (type === "details" || demo) {
+      reveal(row.id);
+      return true;
+    }
+    return openProvider(row);
+  }
   if (type === "switcher") {
     switcher(true);
     return true;
@@ -315,12 +362,8 @@ ipcMain.handle("action", async (e, type, id) => {
       const row = snapshot().rows.find((r) => r.id === id);
       if (!row) return false;
       picker.hide();
-      if (row.link && !row.approval && !row.question && !demo) {
-        try {
-          await shell.openExternal(row.link);
-          return true;
-        } catch {}
-      }
+      if (!row.approval && !row.question && (await openProvider(row)))
+        return true;
       reveal(row.id);
       return true;
     }
@@ -349,23 +392,8 @@ ipcMain.handle("action", async (e, type, id) => {
     save();
     return true;
   }
-  if (type === "show") {
-    reveal(id);
-    return true;
-  }
-  const row = snapshot().rows.find((r) => r.id === id);
-  if (type === "open" && row?.link && !demo) {
-    if (
-      row.approval &&
-      (e.sender !== win?.webContents || !broker.decide(id, "defer"))
-    )
-      return false;
-    try {
-      await shell.openExternal(row.link);
-      return true;
-    } catch {
-      return false;
-    }
+  if (type === "open" && e.sender === win?.webContents) {
+    return openProvider(snapshot().rows.find((r) => r.id === id));
   }
   return false;
 });
@@ -445,88 +473,90 @@ async function verify(w) {
     "PASS rendered 9 samples, navigation, project and text filters, rooms, timeline, details and dock",
   );
 }
-app
-  .whenReady()
-  .then(async () => {
-    session.defaultSession.setPermissionRequestHandler(
-      (_web, _perm, callback) => callback(false),
-    );
-    session.defaultSession.setPermissionCheckHandler(() => false);
-    if (demo) update(require("./demo.cjs")());
-    else {
-      if (process.platform === "win32" && !scanCheck)
-        broker = require("./permissions.cjs").permissions(
-          os.homedir(),
-          broadcast,
-        );
-      worker = new Worker(path.join(__dirname, "worker.cjs"), {
-        workerData: os.homedir(),
-      });
-      worker.on("message", (msg) => {
-        update(msg);
-        if (scanCheck) {
-          console.log(
-            "Local scan: rows",
-            data.rows.length,
-            "warnings",
-            data.warnings.length,
-          );
-          app.exit(data.warnings.length ? 1 : 0);
-        }
-      });
-      worker.on("error", () => {
-        update({
-          rows: [],
-          warnings: ["Local scanner stopped. Restart Relay."],
-        });
-        if (scanCheck) app.exit(1);
-      });
-    }
-    if (scanCheck) return;
-    if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-    win = windowFor("studio");
-    win.once("ready-to-show", () => {
-      const compact =
-        !smoke &&
-        (process.argv.includes("--switcher") ||
-          (process.platform === "win32" &&
-            !demo &&
-            !process.argv.includes("--studio")));
-      if (!compact) win.show();
-      if ((settings.on && !demo) || process.argv.includes("--switcher"))
-        toggleDock(true);
-      if (compact) switcher(true);
-    });
-    win.on("closed", () => app.quit());
-    screen.on("display-metrics-changed", () => position());
-    if (!demo) {
-      globalShortcut.register("CommandOrControl+Shift+J", () => switcher());
-      if (process.platform === "win32") {
-        tray = new Tray(
-          nativeImage
-            .createFromPath(path.join(__dirname, "icon.png"))
-            .resize({ width: 24, height: 24 }),
-        );
-        tray.setToolTip("Relay");
-        tray.on("click", () => switcher());
-        tray.on("right-click", options);
-      }
-    }
-    if (smoke) {
-      win.webContents.once("did-finish-load", () =>
-        verify(win)
-          .then(() => app.exit(0))
-          .catch((e) => {
-            console.error(e);
-            app.exit(1);
-          }),
+if (trayMode && !app.requestSingleInstanceLock()) app.quit();
+else
+  app
+    .whenReady()
+    .then(async () => {
+      session.defaultSession.setPermissionRequestHandler(
+        (_web, _perm, callback) => callback(false),
       );
-    }
-  })
-  .catch((e) => {
-    console.error(e);
-    app.exit(1);
-  });
+      session.defaultSession.setPermissionCheckHandler(() => false);
+      if (demo) update(require("./demo.cjs")());
+      else {
+        if (process.platform === "win32" && !scanCheck)
+          broker = require("./permissions.cjs").permissions(
+            os.homedir(),
+            broadcast,
+          );
+        worker = new Worker(path.join(__dirname, "worker.cjs"), {
+          workerData: os.homedir(),
+        });
+        worker.on("message", (msg) => {
+          update(msg);
+          if (scanCheck) {
+            console.log(
+              "Local scan: rows",
+              data.rows.length,
+              "warnings",
+              data.warnings.length,
+            );
+            app.exit(data.warnings.length ? 1 : 0);
+          }
+        });
+        worker.on("error", () => {
+          update({
+            rows: [],
+            warnings: ["Local scanner stopped. Restart Relay."],
+          });
+          if (scanCheck) app.exit(1);
+        });
+      }
+      if (scanCheck) return;
+      if (process.platform !== "darwin") Menu.setApplicationMenu(null);
+      const quick = !smoke && process.argv.includes("--switcher");
+      if ((!trayMode && !quick) || process.argv.includes("--studio")) {
+        win = createStudio();
+        win.once("ready-to-show", () => win.show());
+      }
+      if ((settings.on && !demo) || quick) toggleDock(true);
+      if (quick) switcher(true);
+      screen.on("display-metrics-changed", () => position());
+      if (!demo) {
+        globalShortcut.register("CommandOrControl+Shift+J", () => switcher());
+        if (process.platform === "win32") {
+          tray = new Tray(
+            nativeImage
+              .createFromPath(path.join(__dirname, "icon.png"))
+              .resize({ width: 24, height: 24 }),
+          );
+          tray.setToolTip("Relay");
+          tray.on("click", () => switcher());
+          tray.on("right-click", options);
+          app.on("second-instance", () => reveal({ scope: "all", query: "" }));
+        }
+      }
+      if (smoke) {
+        win.webContents.once("did-finish-load", () =>
+          verify(win)
+            .then(() => app.exit(0))
+            .catch((e) => {
+              console.error(e);
+              app.exit(1);
+            }),
+        );
+      }
+    })
+    .catch((e) => {
+      console.error(e);
+      app.exit(1);
+    });
+app.on("before-quit", () => {
+  quitting = true;
+});
+app.on("window-all-closed", () => {
+  if (!trayMode) app.quit();
+});
 app.on("will-quit", () => {
   tray?.destroy();
   tray = null;

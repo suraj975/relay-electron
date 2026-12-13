@@ -33,7 +33,9 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 ## Studio
 
-**Quick search** opens next to the dock on Windows. Click the Relay tray icon or press Ctrl or Command + Shift + J to open it again. Type to search sessions and recent history, use ↑ and ↓ to select, Enter to open and Escape to dismiss. The inbox count opens **Needs you**. **All sessions** opens Studio with your search. Start with `--studio` to open the full window directly.
+**Windows startup** leaves Relay in the tray with the side dock. Studio opens only on demand. Minimize or close Studio to hide it again. Choose **All sessions** on the dock gear or tray menu, or launch Relay again, to bring Studio back. **Quit Relay** exits. Start with `--studio` or `--switcher` to show Studio or quick search immediately.
+
+**Quick search** opens from the dock counter, the Windows tray icon or Ctrl or Command + Shift + J. Type to search sessions and recent history, use ↑ and ↓ to select, Enter to open and Escape to dismiss. The inbox count opens **Needs you**. **All sessions** opens Studio with your search.
 
 **Overview** groups by status. A question is visible in the session detail panel. Select a row to see the project, provider and available link. The app can open a session when the host registers the matching URL scheme. Use Ctrl or Command + F to search in Studio.
 
@@ -45,7 +47,7 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 ![Timeline with synthetic session events](docs/timeline.png)
 
-**Show dock** opens a floating strip with up to six visible robots. Scroll for more, choose a robot for details, or click the counter to search. The counter shows the number of extra sessions or an amber waiting count. Drag the dotted grip to either edge and double-click it to center the dock. Use the gear to change animation or visibility, open Studio or quit. On Windows these commands are also in the tray icon's right-click menu.
+**Show dock** opens a floating strip with up to six visible robots. Click a robot to jump directly to its linked session. A pending permission request goes back to the provider without a decision. Right-click for details or to review it inside Relay. Unlinked sessions, such as detected terminal tabs, briefly show **No link**. Demo clicks show fictional details. Scroll for more or click the counter to search. The counter shows the number of extra sessions or an amber waiting count. Drag the dotted grip to either edge and double-click it to center the dock. Use the gear to change animation or visibility, open Studio or quit. On Windows these commands are also in the tray icon's right-click menu.
 
 ## Windows permissions (optional preview)
 
