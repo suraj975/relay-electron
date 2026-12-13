@@ -1,0 +1,122 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { DatabaseSync } = require("node:sqlite");
+const fs = require("node:fs"),
+  os = require("node:os"),
+  path = require("node:path");
+const { scan, event } = require("../app/catalog.cjs");
+function home(t) {
+  const h = fs.mkdtempSync(path.join(os.tmpdir(), "relay-catalog-"));
+  for (const d of [".claude/sessions", ".codex/sessions", ".relay/providers"])
+    fs.mkdirSync(path.join(h, d), { recursive: true });
+  t.after(() => fs.rmSync(h, { force: true, recursive: true }));
+  return h;
+}
+test("empty home, active Claude, waiting, terminal and expired event", (t) => {
+  const h = home(t);
+  assert.deepEqual(scan(h).rows, []);
+  const f = path.join(h, ".claude/sessions/1.json");
+  const record = {
+    sessionId: "sample",
+    name: "Sample",
+    hostSessionId: "local_sample",
+    pid: process.pid,
+    status: "working",
+  };
+  fs.writeFileSync(f, JSON.stringify(record));
+  assert.equal(scan(h).rows[0].status, "Running");
+  fs.writeFileSync(f, JSON.stringify({ ...record, waitingFor: "choice" }));
+  assert.equal(scan(h).rows[0].status, "Needs you");
+  assert.match(scan(h).rows[0].link, /^claude:/);
+  fs.writeFileSync(f, "{");
+  const job = {
+    provider: "Terminal",
+    id: "watch",
+    cwd: "/dev/Demo",
+    status: "running",
+    updatedAt: 1000,
+    ttl: 30,
+  };
+  fs.writeFileSync(
+    path.join(h, ".relay/providers/1.json"),
+    JSON.stringify(job),
+  );
+  assert.equal(scan(h, new Map(), 1001000).rows[0].provider, "Terminal");
+  assert.equal(scan(h, new Map(), 1032000).rows.length, 0);
+});
+test("Codex SQLite discovery, partial writes, questions, completion, reply and archive", (t) => {
+  const h = home(t),
+    cache = new Map();
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const f = path.join(h, ".codex/sessions", id + ".jsonl");
+  const db = new DatabaseSync(path.join(h, ".codex/state_5.sqlite"));
+  t.after(() => db.close());
+  db.exec(
+    "CREATE TABLE threads (id text,title text,cwd text,rollout_path text,updated_at integer,source text,archived integer)",
+  );
+  db.prepare("insert into threads values (?,?,?,?,?,?,0)").run(
+    id,
+    "Compile",
+    "/project",
+    f,
+    Math.floor(Date.now() / 1000),
+    "cli",
+  );
+  const get = () => scan(h, cache).rows[0];
+  function line(type, payload) {
+    return JSON.stringify({ type, payload }) + "\n";
+  }
+  fs.writeFileSync(f, line("event_msg", { type: "task_started" }));
+  assert.equal(get().status, "Running");
+  const ask = line("response_item", {
+    type: "function_call",
+    name: "request_user_input_async",
+    call_id: "a",
+    arguments: JSON.stringify({
+      questions: [{ title: "Pick a color", options: ["Teal", "Gold"] }],
+    }),
+  });
+  fs.appendFileSync(f, ask.slice(0, 43));
+  assert.equal(get().status, "Running");
+  fs.appendFileSync(f, ask.slice(43));
+  assert.deepEqual(get().choices, ["Teal", "Gold"]);
+  fs.appendFileSync(
+    f,
+    line("response_item", {
+      type: "function_call_output",
+      call_id: "a",
+      output: '{"accepted":true}',
+    }) + line("event_msg", { type: "task_complete" }),
+  );
+  assert.equal(get().status, "Needs you");
+  fs.appendFileSync(
+    f,
+    line("response_item", { type: "message", role: "user" }),
+  );
+  assert.equal(get().status, "Running");
+  fs.appendFileSync(f, line("event_msg", { type: "task_complete" }));
+  assert.equal(get().status, "Finished");
+  assert.equal(get().link, "codex://threads/" + id);
+  db.exec("update threads set archived=1");
+  assert.equal(get(), undefined);
+  assert.equal(cache.size, 0);
+});
+test("plain messages cannot raise approvals and cancelled requests clear", () => {
+  const s = {};
+  event(s, {
+    type: "response_item",
+    payload: { type: "message", role: "assistant", content: "Approve?" },
+  });
+  assert(!s.request);
+  event(s, {
+    type: "event_msg",
+    payload: {
+      type: "request_user_input",
+      call_id: "b",
+      questions: [{ question: "Enter a title" }],
+    },
+  });
+  assert.equal(s.request.title, "Enter a title");
+  event(s, { type: "event_msg", payload: { type: "turn_aborted" } });
+  assert.equal(s.request, null);
+});

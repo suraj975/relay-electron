@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Relay Desktop</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="ui.js"></script>
+  </head>
+  <body>
+    <header>
+      <strong><i class="mark"></i>Relay <small id="mode"></small></strong>
+      <nav>
+        <button id="overview">Overview</button><button id="rooms">Rooms</button
+        ><button id="timeline">Timeline</button>
+      </nav>
+      <div class="tools">
+        <input
+          type="search"
+          id="search"
+          placeholder="Find a session"
+          aria-label="Search sessions"
+        /><button id="toggle">Show dock</button>
+      </div>
+    </header>
+    <main>
+      <aside></aside>
+      <section>
+        <div id="heading"></div>
+        <div id="filters"></div>
+        <div id="notice"></div>
+        <div id="content"></div>
+      </section>
+    </main>
+    <dialog>
+      <div id="details"></div>
+      <button id="close">Close</button>
+    </dialog>
+  </body>
+</html>
