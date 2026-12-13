@@ -8,7 +8,6 @@ const states = [
   "Idle",
   "Unknown",
 ];
-const dock = new URLSearchParams(location.search).get("mode") === "dock";
 let snapshot,
   view = "overview",
   project = "",
@@ -138,25 +137,6 @@ function detail(id) {
     );
   if (!$("dialog").open) $("dialog").showModal();
 }
-function show(id) {
-  if (dock) relay.act("show", id);
-  else detail(id);
-}
-function mini(rows) {
-  const area = $(".rail");
-  const offset = area.scrollTop;
-  area.replaceChildren();
-  for (const r of rows) {
-    const b = btn("", "mini " + tone(r), () => show(r.id));
-    b.append(bot(r), el("small", "", r.project));
-    b.title = [r.provider, r.title, r.status, r.question]
-      .filter(Boolean)
-      .join(" · ");
-    area.append(b);
-  }
-  if (!rows.length) area.append(el("small", "muted", "No sessions"));
-  area.scrollTop = offset;
-}
 function render() {
   if (!snapshot) return;
   const rows = snapshot.rows
@@ -165,7 +145,6 @@ function render() {
       (a, b) =>
         states.indexOf(a.status) - states.indexOf(b.status) || b.time - a.time,
     );
-  if (dock) return mini(rows);
   const list = view === "timeline" ? snapshot.events : rows;
   const projects = [...new Set(list.map((r) => r.project))].sort();
   if (!projects.includes(project)) project = "";
@@ -345,22 +324,7 @@ function render() {
   }
   body.scrollTop = offset;
 }
-if (dock) {
-  document.body.className = "dock";
-  const grip = el("div", "grip", "⠿");
-  grip.title = "Drag to either edge";
-  grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId);
-  grip.onpointermove = (e) => {
-    if (grip.hasPointerCapture(e.pointerId)) relay.act("move");
-  };
-  grip.onlostpointercapture = () => relay.act("save");
-  document.body.replaceChildren(
-    grip,
-    el("div", "rail"),
-    btn("Studio", "dockHome", () => relay.act("show")),
-    btn("Hide", "dockHide", () => relay.act("dock")),
-  );
-} else {
+{
   for (const b of document.querySelectorAll("nav button"))
     b.onclick = () => {
       view = b.id;
@@ -379,7 +343,16 @@ if (dock) {
     selected = "";
   };
   relay.focus((id) => {
-    if (id === "search") $("#search").focus();
+    if (id?.scope) {
+      $("dialog").close();
+      view = id.scope === "history" ? "timeline" : "overview";
+      status = id.scope === "inbox" ? "Needs you" : "";
+      project = "";
+      query = id.query.trim().toLowerCase();
+      $("#search").value = id.query;
+      render();
+      $("#content").scrollTop = 0;
+    } else if (id === "search") $("#search").focus();
     else if (id) detail(id);
   });
   window.onkeydown = (e) => {
@@ -395,8 +368,7 @@ function receive(next) {
       (r) => r.approval && !old?.rows.some((prev) => prev.id === r.id),
     );
     render();
-    if (incoming && (dock || view === "overview"))
-      $(dock ? ".rail" : "#content").scrollTop = 0;
+    if (incoming && view === "overview") $("#content").scrollTop = 0;
     if (
       selected &&
       JSON.stringify(old?.rows.find((r) => r.id === selected)) !==

@@ -149,7 +149,6 @@ h4 {
 .info small,
 .agentName,
 .agent small,
-.mini small,
 .change span,
 .change small,
 h1 {
@@ -534,51 +533,6 @@ dialog:has(.decisions) {
   padding: 10px 13px;
   background: #252b38;
   border-radius: 7px;
-}
-html:has(.dock) {
-  background: transparent;
-}
-.dock {
-  background: #151b29;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  padding: 4px;
-  border: 1px solid #4c605f;
-  border-radius: 22px;
-  text-align: center;
-}
-.grip {
-  color: var(--mint);
-  cursor: grab;
-  font-size: 20px;
-  user-select: none;
-  touch-action: none;
-}
-.rail {
-  overflow-y: auto;
-  scrollbar-width: none;
-  flex: 1;
-}
-.mini {
-  padding: 6px 2px;
-  width: 100%;
-}
-.mini small {
-  color: var(--tone);
-  font-size: 11px;
-  margin-top: 4px;
-}
-.dockHome,
-.dockHide {
-  color: var(--mint);
-  padding: 6px;
-  font-size: 12px;
-  background: #243238;
-}
-.dockHide {
-  background: none;
-  color: #bbc3d4;
 }
 @media (max-width: 1050px) {
   header {

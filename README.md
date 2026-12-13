@@ -33,7 +33,9 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 ## Studio
 
-**Overview** groups by status. A question is visible in the session detail panel. Select a row to see the project, provider and available link. The app can open a session when the host registers the matching URL scheme. Use Ctrl or Command + F to search and Ctrl or Command + Shift + J to bring the window forward while the live app is running.
+**Quick search** opens next to the dock on Windows. Click the Relay tray icon or press Ctrl or Command + Shift + J to open it again. Type to search sessions and recent history, use ↑ and ↓ to select, Enter to open and Escape to dismiss. The inbox count opens **Needs you**. **All sessions** opens Studio with your search. Start with `--studio` to open the full window directly.
+
+**Overview** groups by status. A question is visible in the session detail panel. Select a row to see the project, provider and available link. The app can open a session when the host registers the matching URL scheme. Use Ctrl or Command + F to search in Studio.
 
 **Rooms** places agents in a shared loft with lighting based on local time. Use the page arrows to see more sessions.
 
@@ -43,7 +45,7 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 ![Timeline with synthetic session events](docs/timeline.png)
 
-**Show dock** opens a small floating session list. Drag the dotted handle to either side. Choose a robot to return to its details. Window positioning depends on your desktop environment.
+**Show dock** opens a floating strip with up to six visible robots. Scroll for more, choose a robot for details, or click the counter to search. The counter shows the number of extra sessions or an amber waiting count. Drag the dotted grip to either edge and double-click it to center the dock. Use the gear to change animation or visibility, open Studio or quit. On Windows these commands are also in the tray icon's right-click menu.
 
 ## Windows permissions (optional preview)
 

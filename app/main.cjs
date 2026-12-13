@@ -7,6 +7,8 @@ const {
   globalShortcut,
   session,
   Menu,
+  Tray,
+  nativeImage,
 } = require("electron");
 const fs = require("node:fs"),
   path = require("node:path"),
@@ -23,15 +25,24 @@ if (smoke || scanCheck)
 app.setName("Relay Desktop");
 let win,
   dock,
+  picker,
+  tray,
   worker,
   broker,
   ready = false;
 const windows = new Set();
 const settingsFile = path.join(app.getPath("userData"), "dock.json");
-let settings = { on: false, right: false, fraction: 0.36 };
+let settings = {
+  on: process.platform === "win32",
+  right: false,
+  fraction: 0.5,
+  animate: true,
+};
 try {
   const p = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
   settings = {
+    animate: p.animate !== false,
+    display: p.display,
     on: p.on === true,
     right: p.right === true,
     fraction: Number.isFinite(p.fraction)
@@ -79,18 +90,31 @@ function snapshot() {
     demo,
     ready,
     showDock: settings.on,
+    animate: settings.animate,
   };
 }
 function broadcast() {
+  const state = snapshot();
+  if (settings.on && dock && !dock.isDestroyed())
+    position(undefined, state.rows.length);
+  if (tray) {
+    const rows = state.rows,
+      pending = rows.filter((r) => r.status === "Needs you").length;
+    tray.setToolTip(
+      "Relay · " + pending + " waiting · " + rows.length + " sessions",
+    );
+  }
   for (const w of windows)
-    if (!w.isDestroyed()) w.webContents.send("snapshot", snapshot());
+    if (!w.isDestroyed()) w.webContents.send("snapshot", state);
 }
-function windowFor(panel) {
+function windowFor(mode) {
+  const panel = mode !== "studio";
+  const compact = mode === "dock";
   const w = new BrowserWindow({
-    width: panel ? 88 : 1260,
-    height: panel ? 504 : 800,
-    minWidth: panel ? 88 : 820,
-    minHeight: panel ? 150 : 570,
+    width: compact ? 82 : panel ? 510 : 1260,
+    height: compact ? 535 : panel ? 542 : 800,
+    minWidth: panel ? 0 : 820,
+    minHeight: panel ? 0 : 570,
     title: "Relay Desktop",
     show: false,
     frame: !panel,
@@ -112,27 +136,111 @@ function windowFor(panel) {
   w.on("closed", () => windows.delete(w));
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   w.webContents.on("will-navigate", (e) => e.preventDefault());
-  w.loadFile(path.join(__dirname, "index.html"), {
-    query: { mode: panel ? "dock" : "studio" },
+  w.loadFile(path.join(__dirname, panel ? "panels.html" : "index.html"), {
+    query: { mode },
   });
   return w;
 }
-function position(display = screen.getPrimaryDisplay()) {
+function position(
+  display = screen.getAllDisplays().find((d) => d.id === settings.display) ||
+    screen.getPrimaryDisplay(),
+  count = snapshot().rows.length,
+) {
   if (!dock || dock.isDestroyed()) return;
   const a = display.workArea,
-    h = Math.min(510, a.height - 16);
-  dock.setBounds({
-    x: settings.right ? a.x + a.width - 94 : a.x + 6,
+    slots = Math.min(count, 6, Math.max(1, Math.floor((a.height - 132) / 72))),
+    h = slots * 72 + 103;
+  const next = {
+    x: settings.right ? a.x + a.width - 88 : a.x + 6,
     y: a.y + 8 + Math.round(settings.fraction * (a.height - h - 16)),
-    width: 88,
+    width: 82,
     height: h,
+  };
+  const current = dock.getBounds();
+  // Fractional Windows display scales can round the width or height up by one.
+  if (Object.keys(next).some((k) => Math.abs(current[k] - next[k]) > 1))
+    dock.setBounds(next);
+}
+function switcher(beside = false) {
+  if (picker?.isVisible()) {
+    picker.hide();
+    return;
+  }
+  if (!picker) {
+    picker = windowFor("picker");
+    picker.on("closed", () => {
+      picker = null;
+    });
+    picker.on("blur", () => {
+      if (!smoke) picker?.hide();
+    });
+  }
+  const rail = beside && dock?.isVisible() ? dock.getBounds() : null;
+  const area = (
+    rail
+      ? screen.getDisplayMatching(rail)
+      : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  ).workArea;
+  const width = Math.min(510, area.width - 16),
+    height = Math.min(542, area.height - 16);
+  const x = rail
+    ? settings.right
+      ? rail.x - width - 9
+      : rail.x + rail.width + 9
+    : area.x + (area.width - width) / 2;
+  const y = rail
+    ? rail.y + (rail.height - height) / 2
+    : area.y + (area.height - height) / 2;
+  const clamp = (v, start, travel) =>
+    Math.round(Math.max(start + 6, Math.min(start + travel - 6, v)));
+  picker.setBounds({
+    x: clamp(x, area.x, area.width - width),
+    y: clamp(y, area.y, area.height - height),
+    width,
+    height,
   });
+  picker.show();
+  picker.focus();
+  picker.webContents.send("focus-session", "search");
+}
+function options() {
+  Menu.buildFromTemplate([
+    { label: "Find a session", click: () => switcher(true) },
+    { label: "All sessions", click: () => reveal() },
+    { type: "separator" },
+    {
+      label: "Show dock",
+      type: "checkbox",
+      checked: settings.on,
+      click: () => toggleDock(!settings.on),
+    },
+    {
+      label: "Animate robots",
+      type: "checkbox",
+      checked: settings.animate,
+      click: () => {
+        settings.animate = !settings.animate;
+        save();
+        broadcast();
+      },
+    },
+    {
+      label: "Center dock",
+      click: () => {
+        settings.fraction = 0.5;
+        position();
+        save();
+      },
+    },
+    { type: "separator" },
+    { label: "Quit Relay", click: () => app.quit() },
+  ]).popup();
 }
 function toggleDock(on) {
   settings.on = on;
   if (on) {
     if (!dock || dock.isDestroyed()) {
-      dock = windowFor(true);
+      dock = windowFor("dock");
       dock.on("closed", () => {
         dock = null;
         settings.on = false;
@@ -146,6 +254,7 @@ function toggleDock(on) {
   broadcast();
 }
 function reveal(id) {
+  picker?.hide();
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -172,6 +281,50 @@ ipcMain.handle("decision", (e, id, behavior) => {
 });
 ipcMain.handle("action", async (e, type, id) => {
   if (!trust(e)) return false;
+  if (type === "switcher") {
+    switcher(true);
+    return true;
+  }
+  if (type === "settings") {
+    options();
+    return true;
+  }
+  if (type === "center") {
+    settings.fraction = 0.5;
+    position();
+    save();
+    return true;
+  }
+  if (e.sender === picker?.webContents) {
+    if (type === "dismiss") {
+      picker.hide();
+      return true;
+    }
+    if (type === "quit") {
+      app.quit();
+      return true;
+    }
+    if (["all", "inbox", "history"].includes(type)) {
+      reveal({
+        scope: type,
+        query: typeof id === "string" ? id.slice(0, 512) : "",
+      });
+      return true;
+    }
+    if (type === "pick") {
+      const row = snapshot().rows.find((r) => r.id === id);
+      if (!row) return false;
+      picker.hide();
+      if (row.link && !row.approval && !row.question && !demo) {
+        try {
+          await shell.openExternal(row.link);
+          return true;
+        } catch {}
+      }
+      reveal(row.id);
+      return true;
+    }
+  }
   if (type === "dock") {
     toggleDock(!settings.on);
     return true;
@@ -181,6 +334,7 @@ ipcMain.handle("action", async (e, type, id) => {
       d = screen.getDisplayNearestPoint(p),
       a = d.workArea;
     settings.right = p.x > a.x + a.width / 2;
+    settings.display = d.id;
     settings.fraction = Math.max(
       0,
       Math.min(
@@ -259,6 +413,33 @@ async function verify(w) {
     ),
     9,
   );
+  const rail = (code) => dock.webContents.executeJavaScript(code);
+  assert.equal(
+    await rail('document.querySelectorAll(".mini canvas").length'),
+    9,
+  );
+  await rail('document.querySelector("#more").click()');
+  for (let i = 0; i < 50 && (!picker || picker.webContents.isLoading()); i++)
+    await delay(100);
+  await delay(350);
+  const find = (code) => picker.webContents.executeJavaScript(code);
+  assert.equal(await find('document.querySelectorAll(".result").length'), 7);
+  assert.equal(
+    await find('document.querySelector("#inbox span").textContent'),
+    "1",
+  );
+  await find(
+    'document.querySelector("input").value="schema";document.querySelector("input").dispatchEvent(new Event("input"))',
+  );
+  assert.equal(await find('document.querySelectorAll(".result").length'), 1);
+  await find(
+    'document.querySelector("input").value="";document.querySelector("input").dispatchEvent(new Event("input"));document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true}))',
+  );
+  assert.equal(
+    await find('document.querySelector("[aria-selected=true]").id'),
+    "result-1",
+  );
+  picker.hide();
   toggleDock(false);
   console.log(
     "PASS rendered 9 samples, navigation, project and text filters, rooms, timeline, details and dock",
@@ -303,17 +484,34 @@ app
     }
     if (scanCheck) return;
     if (process.platform !== "darwin") Menu.setApplicationMenu(null);
-    win = windowFor(false);
+    win = windowFor("studio");
     win.once("ready-to-show", () => {
-      win.show();
-      if (settings.on && !demo) toggleDock(true);
+      const compact =
+        !smoke &&
+        (process.argv.includes("--switcher") ||
+          (process.platform === "win32" &&
+            !demo &&
+            !process.argv.includes("--studio")));
+      if (!compact) win.show();
+      if ((settings.on && !demo) || process.argv.includes("--switcher"))
+        toggleDock(true);
+      if (compact) switcher(true);
     });
     win.on("closed", () => app.quit());
     screen.on("display-metrics-changed", () => position());
-    if (!demo)
-      globalShortcut.register("CommandOrControl+Shift+J", () =>
-        reveal("search"),
-      );
+    if (!demo) {
+      globalShortcut.register("CommandOrControl+Shift+J", () => switcher());
+      if (process.platform === "win32") {
+        tray = new Tray(
+          nativeImage
+            .createFromPath(path.join(__dirname, "icon.png"))
+            .resize({ width: 24, height: 24 }),
+        );
+        tray.setToolTip("Relay");
+        tray.on("click", () => switcher());
+        tray.on("right-click", options);
+      }
+    }
     if (smoke) {
       win.webContents.once("did-finish-load", () =>
         verify(win)
@@ -330,6 +528,8 @@ app
     app.exit(1);
   });
 app.on("will-quit", () => {
+  tray?.destroy();
+  tray = null;
   broker?.close();
   globalShortcut.unregisterAll();
   worker?.terminate();
