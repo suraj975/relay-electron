@@ -61,3 +61,59 @@ test("bounded scanner fails independently and recovers", async (t) => {
   });
   assert.deepEqual(result, terminals([terminal, ps]));
 });
+
+test("terminal focus only accepts numeric catalog identities and explicit success", async (t) => {
+  const { focus } = require("../app/terminals.cjs");
+  const original = process.env.SystemRoot;
+  if (!original) {
+    process.env.SystemRoot = "C:\\Windows";
+    t.after(() => delete process.env.SystemRoot);
+  }
+  let count = 0;
+  const run = async (exe, args, options) => {
+    count++;
+    const code = Buffer.from(args.at(-1), "base64").toString("utf16le");
+    assert.ok(code.startsWith("$targetPid=3; $targetStart=20\n"));
+    assert.ok(options.timeout <= 6000);
+    return { stdout: "focused\r\n" };
+  };
+  for (const id of [
+    "Terminal:win-3-20; echo x",
+    "Terminal:win-3-20\n",
+    "Terminal:win-0-20",
+    "Custom:win-3-20",
+    null,
+  ])
+    assert.equal(await focus(id, run), false);
+  assert.equal(count, 0);
+  assert.equal(await focus("Terminal:win-3-20", run), true);
+  assert.equal(count, 1);
+  assert.equal(
+    await focus("Terminal:win-3-20", async () => ({ stdout: "" })),
+    false,
+  );
+  assert.equal(
+    await focus("Terminal:win-3-20", async () => {
+      throw Error("timeout");
+    }),
+    false,
+  );
+});
+
+test("Windows shell helper compiles and ignores a stale process", async (t) => {
+  if (process.platform !== "win32") return t.skip("Windows only");
+  const { execFile } = require("node:child_process");
+  const { promisify } = require("node:util");
+  const { focus } = require("../app/terminals.cjs");
+  let completed = false;
+  const result = await focus("Terminal:win-1-1", async (exe, args, options) => {
+    const output = await promisify(execFile)(exe, args, {
+      ...options,
+      timeout: 15000,
+    });
+    completed = true;
+    return output;
+  });
+  assert.equal(completed, true);
+  assert.equal(result, false);
+});

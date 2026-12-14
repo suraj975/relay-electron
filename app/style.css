@@ -571,3 +571,27 @@ dialog:has(.decisions) {
     min-height: 390px;
   }
 }
+#dockSettings {
+  padding: 6px;
+  font-size: 19px;
+  color: var(--muted);
+}
+#dockSettings:hover {
+  color: var(--mint);
+}
+@media (max-width: 900px) {
+  header {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .tools {
+    gap: 4px;
+  }
+  nav button,
+  #toggle {
+    padding-inline: 7px;
+  }
+  header input {
+    width: 108px;
+  }
+}

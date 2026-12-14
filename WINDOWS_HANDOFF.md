@@ -2,9 +2,22 @@
 
 Work in [suraj975/relay-electron](https://github.com/suraj975/relay-electron/tree/feature/windows-integrations) on `feature/windows-integrations`. Keep changes on this branch. Leave `main` and the native macOS repository alone.
 
-The branch implements opt-in permission callbacks and automatic Windows terminal discovery. See [setup and removal](README.md#windows-permissions-optional-preview). The remaining acceptance work is live provider validation.
+The branch implements opt-in permission callbacks and automatic Windows terminal discovery. See [setup and removal](README.md#windows-permissions-optional-preview). The remaining acceptance work covers live providers, terminal focus and display behavior.
 
-## Windows verification record
+## Next Windows agent pass · floating dock
+
+For layout reference see [dock settings](docs/dock-settings.png) and the [question preview](docs/dock-preview.png) captured in demo mode on macOS.
+
+Start from the latest branch head. Preserve local work, check `git status -sb`, and fast-forward with `git pull --ff-only origin feature/windows-integrations` in a clean checkout. Run the build and verification commands below. Quit the existing tray copy before testing the updated executable.
+
+1. Use the gear from both Studio and the dock. Check Labeled and Compact, All / Active / Alerts, Reset, Ctrl+Shift+D and the tray menu. Confirm Studio and quick search still include sessions filtered out of the dock.
+2. Drag across two monitors at different scaling factors, choose each edge, double-click to center, disconnect a display and restart. Confirm saved placement, monitor fallback and visibility after quitting.
+3. Enable auto-hide. Hover the edge handle and a robot. Check card placement on both edges, long question text, choices, and no focus theft. Check arrival animation and reduced motion. Trigger another question in the same waiting session. Confirm the dock expands again and scrolls to the alert.
+4. With explicit user consent for live hooks, check **left-click** on a permission opens Studio review and leaves the request pending. Only the separate handoff action should defer. Check right-click details, ordinary session links and the live tests below.
+5. Check Windows Terminal tabs with distinct console titles, duplicate titles, reordered tabs, closed shells and a standalone classic console. Validate correct targeting or fallback without guessing. The focus helper uses Windows UI Automation. Record any unsupported title or accessibility cases without disclosing private data.
+6. Fix reproducible problems, rerun tests and packaged smoke, record results, then push only to this branch. Separate physical Windows verification from CI fixture results.
+
+## Previous Windows verification record
 
 Local x64 checks used Node.js 22.24.0 and Electron 45.7.0. Installed CLI versions were Codex 0.177.0 and Claude Code 2.1.341. Version detection alone does not establish end-to-end support.
 

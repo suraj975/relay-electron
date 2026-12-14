@@ -117,14 +117,24 @@ function detail(id) {
       panel.append(el("p", "option", option));
   }
   if (r.approval && !snapshot.demo) permissionPanel(panel, r);
-  else if (r.link) {
+  else if (r.link || r.host) {
     panel.append(
-      btn("Open in " + r.provider + "  ↗", "primary", async () => {
-        if (!(await relay.act("open", r.id)))
-          panel.append(
-            el("p", "", "Unable to open the session. Check the provider app."),
-          );
-      }),
+      btn(
+        r.host ? "Focus terminal ↗" : "Open in " + r.provider + "  ↗",
+        "primary",
+        async () => {
+          if (!(await relay.act("open", r.id)))
+            panel.append(
+              el(
+                "p",
+                "",
+                r.host
+                  ? "No unique accessible terminal found. Switch to the tab manually."
+                  : "Unable to open the session. Check the provider app.",
+              ),
+            );
+        },
+      ),
     );
   } else
     panel.append(
@@ -337,6 +347,7 @@ function render() {
     page = 0;
     render();
   };
+  $("#dockSettings").onclick = () => relay.act("settings");
   $("#toggle").onclick = () => relay.act("dock");
   $("#close").onclick = () => $("dialog").close();
   $("dialog").onclose = () => {

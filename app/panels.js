@@ -63,18 +63,45 @@ function draw() {
     paintRobot(canvas, row, t + seed, b.matches(":hover"));
   }
 }
-function rail(rows) {
-  const area = $(".rail"),
-    offset = area.scrollTop;
+let hideTimer,
+  previewTimer,
+  holdUntil = 0,
+  arriving;
+function unpeek() {
+  clearTimeout(previewTimer);
+  relay.act("unpeek");
+}
+function scheduleHide() {
+  clearTimeout(hideTimer);
+  if (!snapshot?.autoHide || snapshot.tucked || !snapshot.showDock) return;
+  hideTimer = setTimeout(
+    () => {
+      if (!panel.matches(":hover") && !document.hidden) relay.act("tuck");
+    },
+    Math.max(1250, holdUntil - performance.now()),
+  );
+}
+function counter(rows) {
+  const { compact } = snapshot;
   const waiting = rows.filter((r) => r.status === "Needs you").length;
-  const slots = Math.round((innerHeight - 103) / 72);
+  const slots = Math.round((innerHeight - 103) / (compact ? 44 : 72));
   panel.classList.toggle("waiting", waiting > 0);
-  $(".grid").hidden = waiting > 0;
+  $(".grid").hidden = waiting > 0 || compact;
   $("#count").textContent = waiting
     ? (rows[0].question ? "?  " : "!  ") + waiting
     : rows.length > slots
       ? "+" + (rows.length - slots)
       : "All";
+}
+function rail(rows) {
+  const { tucked, compact } = snapshot;
+  panel.classList.toggle("compact", compact);
+  panel.classList.toggle("tucked", tucked);
+  $("#handle").hidden = !tucked;
+
+  const area = $(".rail"),
+    offset = area.scrollTop;
+  counter(rows);
   const counts = new Map();
   for (const r of rows) counts.set(r.project, (counts.get(r.project) || 0) + 1);
   const focused = document.activeElement?.dataset.id;
@@ -91,28 +118,54 @@ function rail(rows) {
     const canvas = document.createElement("canvas");
     const label = element("small", "", caption);
     b.append(canvas, label);
-    b.title = [r.provider, r.title, r.status, r.question]
-      .filter(Boolean)
-      .join(" · ");
-    b.setAttribute("aria-label", b.title);
-    b.title += "\nRight-click for details";
+    b.setAttribute(
+      "aria-label",
+      [
+        r.provider,
+        r.title,
+        r.project,
+        r.status,
+        r.question,
+        "Right-click for details",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+    const peek = () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(() => {
+        if (!b.isConnected || tucked) return;
+        const rect = b.getBoundingClientRect();
+        relay.act("peek", { id: r.id, center: rect.y + rect.height / 2 });
+      }, 180);
+    };
+    b.onpointerenter = peek;
+    b.onfocus = () => {
+      if (b.matches(":focus-visible")) peek();
+    };
+    b.onblur = b.onpointerleave = unpeek;
+    if (
+      arriving?.changed.includes(r.id) &&
+      snapshot.animate &&
+      !reduced.matches
+    )
+      b.classList.add("arriving");
     b.oncontextmenu = (event) => {
       event.preventDefault();
       relay.act("details", r.id);
     };
-    b.onclick = async () => {
-      const opened = await relay.act("jump", r.id);
-      if (opened) return;
-      label.textContent = r.link ? "Can't open" : "No link";
-      setTimeout(() => {
-        label.textContent = caption;
-      }, 2200);
+    b.onclick = () => {
+      unpeek();
+      relay.act("jump", r.id);
     };
     area.append(b);
     if (focused === r.id) b.focus({ preventScroll: true });
     return { canvas, b, row: r, seed: i * 1.27 };
   });
   area.scrollTop = offset;
+  const target = tiles.find(({ row }) => arriving?.alerts.includes(row.id));
+  if (target) target.b.scrollIntoView({ block: "nearest" });
+  arriving = null;
   draw();
 }
 function choose(id, scroll) {
@@ -204,22 +257,45 @@ function render(reset = false) {
 }
 if (dock) {
   const grip = $(".grip");
-  grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId);
+  grip.onpointerdown = (e) => {
+    grip.setPointerCapture(e.pointerId);
+    clearTimeout(hideTimer);
+    relay.act("drag", e.clientY);
+  };
+  panel.onpointerenter = () => clearTimeout(hideTimer);
+  panel.onpointerleave = () => {
+    unpeek();
+    scheduleHide();
+  };
+  $("#handle").onpointerenter = $("#handle").onclick = () =>
+    relay.act("expand");
   grip.onpointermove = (e) => {
     if (grip.hasPointerCapture(e.pointerId)) relay.act("move");
   };
-  grip.onlostpointercapture = () => relay.act("save");
+  grip.onlostpointercapture = () => {
+    relay.act("save");
+    scheduleHide();
+  };
   grip.ondblclick = () => relay.act("center");
   $("#gear").append(icon("gear"));
   $("#gear").onclick = () => relay.act("settings");
   $("#more").onclick = () => relay.act("switcher");
-  window.onresize = () => render();
-  $(".rail").onscroll = draw;
+  window.onresize = () => {
+    if (snapshot) counter(tiles.map((t) => t.row));
+    draw();
+  };
+  $(".rail").onscroll = () => {
+    unpeek();
+    draw();
+  };
   setInterval(() => {
     if (snapshot?.animate && !reduced.matches) draw();
   }, 1000 / 16);
   $(".rail").onpointerover = $(".rail").onpointerout = draw;
-  document.onvisibilitychange = draw;
+  document.onvisibilitychange = () => {
+    draw();
+    scheduleHide();
+  };
 } else {
   $("#inbox").prepend(icon("tray"));
   $("#inbox").onclick = () => relay.act("inbox");
@@ -249,14 +325,23 @@ if (dock) {
 }
 function receive(next) {
   if (!next || JSON.stringify(next) === JSON.stringify(snapshot)) return;
-  const incoming = next.rows.some(
-    (r) =>
-      r.status === "Needs you" &&
-      !snapshot?.rows.some((p) => p.id === r.id && p.status === r.status),
-  );
+  const reschedule =
+    dock &&
+    (!snapshot ||
+      snapshot.autoHide !== next.autoHide ||
+      snapshot.tucked !== next.tucked ||
+      snapshot.showDock !== next.showDock ||
+      (snapshot.arrival.seq !== next.arrival.seq && next.arrival.reveal));
+  if (dock) {
+    if (snapshot && snapshot.arrival.seq !== next.arrival.seq) {
+      arriving = next.arrival;
+      if (arriving.reveal) holdUntil = performance.now() + 4250;
+    }
+    unpeek();
+  }
   snapshot = next;
   render();
-  if (incoming && dock) $(".rail").scrollTop = 0;
+  if (reschedule) scheduleHide();
 }
 relay.observe(receive);
 relay.read().then(receive);

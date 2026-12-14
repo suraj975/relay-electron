@@ -19,4 +19,11 @@ async function openProvider(row, { demo, hasHandler, defer, open }) {
     return false;
   }
 }
-module.exports = { openProvider };
+// Only the separate, explicit Studio button hands a pending review to its host.
+async function activate(row, { details, demo, openProvider, reveal }) {
+  if (!row) return false;
+  if (details || demo || row.approval || !(await openProvider(row)))
+    reveal(row.id);
+  return true;
+}
+module.exports = { openProvider, activate };

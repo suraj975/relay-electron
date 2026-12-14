@@ -34,24 +34,21 @@ let win,
   ready = false;
 const windows = new Set();
 const settingsFile = path.join(app.getPath("userData"), "dock.json");
-let settings = {
-  on: process.platform === "win32",
-  right: false,
-  fraction: 0.5,
-  animate: true,
-};
+const rail = require("./dock.cjs");
+let settings = rail.preferences();
 try {
-  const p = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-  settings = {
-    animate: p.animate !== false,
-    display: p.display,
-    on: p.on === true,
-    right: p.right === true,
-    fraction: Number.isFinite(p.fraction)
-      ? Math.max(0, Math.min(1, p.fraction))
-      : 0.36,
-  };
+  settings = rail.preferences(
+    JSON.parse(fs.readFileSync(settingsFile, "utf8")),
+  );
 } catch {}
+let preferencesWindow,
+  preview,
+  previewRow,
+  tucked = false,
+  dragOffset = null;
+let previousRows = [],
+  arrival = { seq: 0, changed: [], alerts: [] },
+  toggleAvailable = true;
 function save() {
   if (!demo) fs.writeFileSync(settingsFile, JSON.stringify(settings));
 }
@@ -95,10 +92,49 @@ function snapshot() {
     animate: settings.animate,
   };
 }
+function dockState(state) {
+  return {
+    rows: rail.dockRows(state.rows, settings.filter),
+    animate: settings.animate,
+    compact: settings.compact,
+    autoHide: settings.autoHide,
+    tucked,
+    arrival,
+    showDock: settings.on,
+  };
+}
+function configState() {
+  return {
+    settings,
+    toggleAvailable,
+    displays: screen.getAllDisplays().map((d, i) => ({
+      id: d.id,
+      name: d.label || "Display " + (i + 1),
+    })),
+  };
+}
 function broadcast() {
   const state = snapshot();
-  if (settings.on && dock && !dock.isDestroyed())
-    position(undefined, state.rows.length);
+  const delta = rail.arrivals(
+    rail.dockRows(previousRows, settings.filter),
+    rail.dockRows(state.rows, settings.filter),
+  );
+  previousRows = state.rows;
+  if (delta.changed.length) {
+    arrival = { ...delta, seq: arrival.seq + 1 };
+    if (delta.reveal) tucked = false;
+  }
+  if (
+    previewRow &&
+    !state.rows.some(
+      (r) =>
+        r.id === previewRow.id &&
+        JSON.stringify(r) === JSON.stringify(previewRow),
+    )
+  )
+    hidePreview();
+  if (settings.on && dock && !dock.isDestroyed() && dragOffset === null)
+    position();
   if (tray) {
     const rows = state.rows,
       pending = rows.filter((r) => r.status === "Needs you").length;
@@ -106,21 +142,27 @@ function broadcast() {
       "Relay · " + pending + " waiting · " + rows.length + " sessions",
     );
   }
-  for (const w of windows)
-    if (!w.isDestroyed()) w.webContents.send("snapshot", state);
+  for (const w of windows) {
+    if (w.isDestroyed() || w === preview || w === preferencesWindow) continue;
+    w.webContents.send("snapshot", w === dock ? dockState(state) : state);
+  }
 }
 function windowFor(mode) {
+  const prefs = mode === "preferences",
+    peek = mode === "preview";
   const panel = mode !== "studio";
   const compact = mode === "dock";
   const w = new BrowserWindow({
-    width: compact ? 82 : panel ? 510 : 1260,
-    height: compact ? 535 : panel ? 542 : 800,
+    width: prefs ? 480 : peek ? 326 : compact ? 82 : panel ? 510 : 1260,
+    useContentSize: prefs,
+    height: prefs ? 604 : peek ? 252 : compact ? 535 : panel ? 542 : 800,
     minWidth: panel ? 0 : 820,
     minHeight: panel ? 0 : 570,
-    title: "Relay Desktop",
+    title: prefs ? "Floating dock" : "Relay Desktop",
     show: false,
-    frame: !panel,
-    transparent: panel,
+    frame: !panel || prefs,
+    focusable: !peek,
+    transparent: panel && !prefs,
     alwaysOnTop: panel,
     skipTaskbar: panel,
     resizable: !panel,
@@ -138,32 +180,86 @@ function windowFor(mode) {
   w.on("closed", () => windows.delete(w));
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   w.webContents.on("will-navigate", (e) => e.preventDefault());
-  w.loadFile(path.join(__dirname, panel ? "panels.html" : "index.html"), {
-    query: { mode },
-  });
+  w.loadFile(
+    path.join(
+      __dirname,
+      prefs || peek ? "dock-tools.html" : panel ? "panels.html" : "index.html",
+    ),
+    {
+      query: { mode },
+    },
+  );
   return w;
 }
 function position(
   display = screen.getAllDisplays().find((d) => d.id === settings.display) ||
     screen.getPrimaryDisplay(),
-  count = snapshot().rows.length,
 ) {
   if (!dock || dock.isDestroyed()) return;
-  const a = display.workArea,
-    slots = Math.min(count, 6, Math.max(1, Math.floor((a.height - 132) / 72))),
-    h = slots * 72 + 103;
-  const next = {
-    x: settings.right ? a.x + a.width - 88 : a.x + 6,
-    y: a.y + 8 + Math.round(settings.fraction * (a.height - h - 16)),
-    width: 82,
-    height: h,
-  };
+  const next = rail.bounds(
+    display.workArea,
+    settings,
+    dockState(snapshot()).rows.length,
+    tucked,
+  );
   const current = dock.getBounds();
   // Fractional Windows display scales can round the width or height up by one.
   if (Object.keys(next).some((k) => Math.abs(current[k] - next[k]) > 1))
     dock.setBounds(next);
 }
+function hidePreview() {
+  previewRow = null;
+  preview?.hide();
+}
+function showPreview({ id, center } = {}) {
+  hidePreview();
+  if (
+    !dock?.isVisible() ||
+    tucked ||
+    dragOffset !== null ||
+    picker?.isVisible() ||
+    !Number.isFinite(center)
+  )
+    return;
+  const row = dockState(snapshot()).rows.find((r) => r.id === id);
+  if (!row) return;
+  previewRow = row;
+  if (!preview) {
+    preview = windowFor("preview");
+    preview.setIgnoreMouseEvents(true);
+    preview.on("closed", () => {
+      preview = null;
+      previewRow = null;
+    });
+    preview.once("ready-to-show", () => {
+      if (previewRow) preview?.showInactive();
+    });
+  }
+  const rect = dock.getBounds(),
+    area = screen.getDisplayMatching(rect).workArea;
+  const height = row.question ? 236 : 162;
+  preview.setBounds(
+    rail.beside(area, rect, settings.right, center, 326, height),
+  );
+  preview.webContents.send("snapshot", row);
+  if (!preview.webContents.isLoading()) preview.showInactive();
+}
+function openSettings() {
+  hidePreview();
+  if (!preferencesWindow) {
+    preferencesWindow = windowFor("preferences");
+    preferencesWindow.on("closed", () => {
+      preferencesWindow = null;
+    });
+  }
+  preferencesWindow.show();
+  preferencesWindow.focus();
+}
+function notifySettings() {
+  preferencesWindow?.webContents.send("snapshot", configState());
+}
 function switcher(beside = false) {
+  hidePreview();
   if (picker?.isVisible()) {
     picker.hide();
     return;
@@ -207,6 +303,7 @@ function switcher(beside = false) {
 }
 function options() {
   Menu.buildFromTemplate([
+    { label: "Dock settings…", click: openSettings },
     { label: "Find a session", click: () => switcher(true) },
     { label: "All sessions", click: () => reveal({ scope: "all", query: "" }) },
     { type: "separator" },
@@ -222,6 +319,7 @@ function options() {
       checked: settings.animate,
       click: () => {
         settings.animate = !settings.animate;
+        notifySettings();
         save();
         broadcast();
       },
@@ -230,6 +328,7 @@ function options() {
       label: "Center dock",
       click: () => {
         settings.fraction = 0.5;
+        notifySettings();
         position();
         save();
       },
@@ -240,12 +339,20 @@ function options() {
 }
 function toggleDock(on) {
   settings.on = on;
+  tucked = false;
+  dragOffset = null;
+  hidePreview();
+  notifySettings();
   if (on) {
     if (!dock || dock.isDestroyed()) {
       dock = windowFor("dock");
       dock.on("closed", () => {
         dock = null;
+        if (quitting) return;
+        hidePreview();
         settings.on = false;
+        notifySettings();
+        save();
         broadcast();
       });
     }
@@ -285,7 +392,15 @@ function reveal(id) {
   if (id) win.webContents.send("focus-session", id);
 }
 const navigation = require("./navigation.cjs");
-function openProvider(row) {
+async function openProvider(row) {
+  if (
+    !demo &&
+    process.platform === "win32" &&
+    row?.provider === "Terminal" &&
+    row.host
+  )
+    return require("./terminals.cjs").focus(row.id);
+
   return navigation.openProvider(row, {
     demo,
     hasHandler: (link) =>
@@ -302,7 +417,13 @@ function trust(e) {
       e.senderFrame === w.webContents.mainFrame,
   );
 }
-ipcMain.handle("read", (e) => (trust(e) ? snapshot() : null));
+ipcMain.handle("read", (e) => {
+  if (!trust(e)) return null;
+  if (e.sender === preview?.webContents) return previewRow;
+  if (e.sender === preferencesWindow?.webContents) return configState();
+  if (e.sender === dock?.webContents) return dockState(snapshot());
+  return snapshot();
+});
 ipcMain.handle("decision", (e, id, behavior) => {
   if (
     !trust(e) ||
@@ -314,7 +435,51 @@ ipcMain.handle("decision", (e, id, behavior) => {
   return broker?.decide(id, behavior) ?? false;
 });
 ipcMain.handle("action", async (e, type, id) => {
-  if (!trust(e)) return false;
+  if (!trust(e) || e.sender === preview?.webContents) return false;
+  if (e.sender === preferencesWindow?.webContents) {
+    if (type === "close") {
+      preferencesWindow.close();
+      return true;
+    }
+    if (type === "studio") {
+      preferencesWindow.close();
+      reveal({ scope: "all", query: "" });
+      return true;
+    }
+    if (type === "quit") {
+      app.quit();
+      return true;
+    }
+    if (type === "reset") settings = rail.preferences({ on: true });
+    else if (type === "configure" && id && typeof id === "object")
+      settings = rail.preferences({ ...settings, ...id });
+    else return false;
+    toggleDock(settings.on);
+    return true;
+  }
+  if (e.sender === dock?.webContents) {
+    if (type === "peek") {
+      showPreview(id);
+      return true;
+    }
+    if (type === "unpeek") {
+      hidePreview();
+      return true;
+    }
+    if (type === "tuck" || type === "expand") {
+      if (!settings.autoHide || !settings.on || dragOffset !== null)
+        return false;
+      tucked = type === "tuck";
+      hidePreview();
+      broadcast();
+      return true;
+    }
+    if (type === "drag" && Number.isFinite(id)) {
+      hidePreview();
+      dragOffset = Math.min(30, Math.max(0, id));
+      return true;
+    }
+  }
   if (
     e.sender === dock?.webContents &&
     (type === "jump" || type === "details")
@@ -322,22 +487,26 @@ ipcMain.handle("action", async (e, type, id) => {
     const row = snapshot().rows.find((r) => r.id === id);
     if (!row) return false;
     picker?.hide();
-    if (type === "details" || demo) {
-      reveal(row.id);
-      return true;
-    }
-    return openProvider(row);
+    hidePreview();
+    return navigation.activate(row, {
+      details: type === "details",
+      demo,
+      openProvider,
+      reveal,
+    });
   }
   if (type === "switcher") {
     switcher(true);
     return true;
   }
   if (type === "settings") {
-    options();
+    openSettings();
     return true;
   }
   if (type === "center") {
+    hidePreview();
     settings.fraction = 0.5;
+    notifySettings();
     position();
     save();
     return true;
@@ -362,10 +531,12 @@ ipcMain.handle("action", async (e, type, id) => {
       const row = snapshot().rows.find((r) => r.id === id);
       if (!row) return false;
       picker.hide();
-      if (!row.approval && !row.question && (await openProvider(row)))
-        return true;
-      reveal(row.id);
-      return true;
+      return navigation.activate(row, {
+        details: !!row.question,
+        demo,
+        openProvider,
+        reveal,
+      });
     }
   }
   if (type === "dock") {
@@ -382,13 +553,17 @@ ipcMain.handle("action", async (e, type, id) => {
       0,
       Math.min(
         1,
-        (p.y - a.y - 23) / Math.max(1, a.height - dock.getBounds().height - 16),
+        (p.y - a.y - 8 - (dragOffset ?? 15)) /
+          Math.max(1, a.height - dock.getBounds().height - 16),
       ),
     );
     position(d);
     return true;
   }
-  if (type === "save") {
+  if (type === "save" && e.sender === dock?.webContents) {
+    dragOffset = null;
+    notifySettings();
+    position();
     save();
     return true;
   }
@@ -446,6 +621,103 @@ async function verify(w) {
     await rail('document.querySelectorAll(".mini canvas").length'),
     9,
   );
+  async function waitFor(condition, message) {
+    for (let i = 0; i < 80; i++) {
+      if (await condition()) return;
+      await delay(60);
+    }
+    assert.fail(message);
+  }
+  const capture = async (panel, name) => {
+    if (!process.env.RELAY_SAMPLE_DIR) return;
+    await delay(250);
+    fs.writeFileSync(
+      path.join(process.env.RELAY_SAMPLE_DIR, name + ".png"),
+      (await panel.webContents.capturePage()).toPNG(),
+    );
+  };
+  await rail(
+    'document.querySelector(".mini").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await waitFor(
+    () => preview?.isVisible() && !preview.webContents.isLoading(),
+    "hover preview",
+  );
+  assert.equal(
+    await preview.webContents.executeJavaScript(
+      'document.querySelector("#question").textContent',
+    ),
+    data.rows[0].question,
+  );
+  await capture(preview, "preview");
+  await rail('document.querySelector("#gear").click()');
+  await waitFor(
+    () =>
+      preferencesWindow?.isVisible() &&
+      !preferencesWindow.webContents.isLoading(),
+    "dock settings",
+  );
+  const prefs = (code) => preferencesWindow.webContents.executeJavaScript(code);
+  await waitFor(
+    () => prefs('document.querySelector("#on").checked'),
+    "enabled dock",
+  );
+  await capture(preferencesWindow, "dock-settings");
+  await prefs('document.querySelector("#right button:last-child").click()');
+  await waitFor(() => settings.right, "move to right edge");
+  await prefs('document.querySelector("#filter button:nth-child(2)").click()');
+  await waitFor(
+    () => rail('document.querySelectorAll(".mini").length===5'),
+    "active filter",
+  );
+  await prefs('document.querySelector("#compact button").click()');
+  await waitFor(
+    () => rail('document.querySelector("#dock").classList.contains("compact")'),
+    "compact dock",
+  );
+  assert(Math.abs(dock.getBounds().width - 54) <= 1);
+  await prefs('document.querySelector("#filter button:last-child").click()');
+  await waitFor(
+    () => rail('document.querySelectorAll(".mini").length===2'),
+    "alerts filter",
+  );
+  await capture(dock, "compact");
+  await prefs('document.querySelector("#autoHide").click()');
+  await waitFor(() => settings.autoHide, "auto-hide enabled");
+  await rail('relay.act("tuck")');
+  await waitFor(
+    () => rail('!document.querySelector("#handle").hidden'),
+    "edge handle",
+  );
+  await rail('document.querySelector("#handle").click()');
+  await waitFor(() => !tucked, "reveal from edge");
+  await rail('relay.act("tuck")');
+  await waitFor(() => tucked, "collapse again");
+  const original = data;
+  update({
+    ...data,
+    rows: data.rows.map((r, i) =>
+      i === 0 ? { ...r, questionId: "second" } : r,
+    ),
+  });
+  await waitFor(
+    () =>
+      rail(
+        'document.querySelector("#handle").hidden && snapshot.rows[0].questionId==="second"',
+      ),
+    "repeat question reveal",
+  );
+  assert(!tucked);
+  update(original);
+  await prefs('document.querySelector("#reset").click()');
+  await waitFor(
+    () =>
+      rail(
+        'document.querySelectorAll(".mini").length===9 && !snapshot.compact',
+      ),
+    "restore dock defaults",
+  );
+  await prefs('document.querySelector("#close").click()');
   await rail('document.querySelector("#more").click()');
   for (let i = 0; i < 50 && (!picker || picker.webContents.isLoading()); i++)
     await delay(100);
@@ -470,7 +742,7 @@ async function verify(w) {
   picker.hide();
   toggleDock(false);
   console.log(
-    "PASS rendered 9 samples, navigation, project and text filters, rooms, timeline, details and dock",
+    "PASS rendered 9 samples, navigation, project and text filters, rooms, timeline, details, dock settings, preview and repeated alerts",
   );
 }
 if (trayMode && !app.requestSingleInstanceLock()) app.quit();
@@ -521,9 +793,22 @@ else
       }
       if ((settings.on && !demo) || quick) toggleDock(true);
       if (quick) switcher(true);
-      screen.on("display-metrics-changed", () => position());
+      for (const event of [
+        "display-metrics-changed",
+        "display-added",
+        "display-removed",
+      ])
+        screen.on(event, () => {
+          hidePreview();
+          position();
+          notifySettings();
+        });
       if (!demo) {
         globalShortcut.register("CommandOrControl+Shift+J", () => switcher());
+        toggleAvailable = globalShortcut.register(
+          "CommandOrControl+Shift+D",
+          () => toggleDock(!settings.on),
+        );
         if (process.platform === "win32") {
           tray = new Tray(
             nativeImage

@@ -45,7 +45,7 @@ function terminals(records) {
   return rows;
 }
 
-async function discover(execute = run) {
+async function powershell(code, execute) {
   const exe = path.join(
     process.env.SystemRoot,
     "System32",
@@ -53,8 +53,6 @@ async function discover(execute = run) {
     "v1.0",
     "powershell.exe",
   );
-  // Read from ASAR here. External PowerShell cannot open a path inside it.
-  const code = fs.readFileSync(path.join(__dirname, "terminals.ps1"), "utf8");
   const { stdout } = await execute(
     exe,
     [
@@ -66,6 +64,37 @@ async function discover(execute = run) {
     ],
     { windowsHide: true, timeout: 6000, maxBuffer: 128 * 1024 },
   );
-  return terminals(JSON.parse(stdout.trim() || "[]"));
+  return stdout.trim();
 }
-module.exports = { terminals, discover };
+// External PowerShell cannot open paths inside the packaged ASAR.
+function scanner() {
+  return fs.readFileSync(path.join(__dirname, "terminals.ps1"), "utf8");
+}
+async function discover(execute = run) {
+  return terminals(JSON.parse((await powershell(scanner(), execute)) || "[]"));
+}
+async function focus(id, execute = run) {
+  // Only main-process catalog IDs can select a target. Recheck the live owner,
+  // session, PID and creation time in PowerShell immediately before activation.
+  const match = /^Terminal:win-([1-9]\d{0,9})-([1-9]\d{0,14})$/.exec(id);
+  if (!match) return false;
+  try {
+    const activation = fs.readFileSync(
+      path.join(__dirname, "focus.ps1"),
+      "utf8",
+    );
+    const code =
+      "$targetPid=" +
+      Number(match[1]) +
+      "; $targetStart=" +
+      Number(match[2]) +
+      "\n" +
+      scanner() +
+      "\n" +
+      activation;
+    return (await powershell(code, execute)) === "focused";
+  } catch {
+    return false;
+  }
+}
+module.exports = { terminals, discover, focus };

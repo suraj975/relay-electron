@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Floating dock</title>
+    <link rel="stylesheet" href="dock-tools.css" />
+    <script defer src="dock-tools.js"></script>
+  </head>
+  <body>
+    <main id="prefs" hidden>
+      <header>
+        <div>
+          <small>RELAY &nbsp; / &nbsp; STUDIO</small>
+          <h1>Floating dock</h1>
+        </div>
+        <button id="close">Done</button>
+      </header>
+      <label
+        >Show floating dock<input type="checkbox" id="on" role="switch"
+      /></label>
+      <fieldset id="options">
+        <label
+          >Auto-hide<input type="checkbox" id="autoHide" role="switch"
+        /></label>
+        <div>
+          Screen edge
+          <div class="group" id="right" role="group" aria-label="Screen edge">
+            <button>Left</button><button>Right</button>
+          </div>
+        </div>
+        <label>Display<select id="display"></select></label>
+        <div>
+          Dock style
+          <div class="group" id="compact" role="group" aria-label="Dock style">
+            <button>Compact</button><button>Labeled</button>
+          </div>
+        </div>
+        <div>
+          Sessions
+          <div class="group" id="filter" role="group" aria-label="Sessions">
+            <button>All</button><button>Active</button><button>Alerts</button>
+          </div>
+        </div>
+        <p id="hint"></p>
+        <label
+          >Animate robots<input type="checkbox" id="animate" role="switch"
+        /></label>
+      </fieldset>
+      <aside>
+        Drag the grip to either edge. Double-click it to center.<br />Hover over
+        a robot to preview its session.
+      </aside>
+      <footer>
+        <button id="reset">Reset to defaults</button><span id="shortcut"></span>
+      </footer>
+      <footer>
+        <button id="studio">All sessions ↗</button
+        ><button id="quit">Quit Relay</button>
+      </footer>
+    </main>
+    <article id="preview" hidden>
+      <header><b id="provider"></b><strong id="status"></strong></header>
+      <h2 id="title"></h2>
+      <div id="project"></div>
+      <p id="question"></p>
+      <div id="choices"></div>
+      <footer><b id="action"></b><span id="age"></span></footer>
+    </article>
+  </body>
+</html>

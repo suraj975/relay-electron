@@ -47,7 +47,14 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 ![Timeline with synthetic session events](docs/timeline.png)
 
-**Show dock** opens a floating strip with up to six visible robots. Click a robot to jump directly to its linked session. A pending permission request goes back to the provider without a decision. Right-click for details or to review it inside Relay. Unlinked sessions, such as detected terminal tabs, briefly show **No link**. Demo clicks show fictional details. Scroll for more or click the counter to search. The counter shows the number of extra sessions or an amber waiting count. Drag the dotted grip to either edge and double-click it to center the dock. Use the gear to change animation or visibility, open Studio or quit. On Windows these commands are also in the tray icon's right-click menu.
+## Floating dock
+
+Use **Show dock** in Studio or press **Ctrl+Shift+D** (**⌘⇧D** on Mac) while Relay is running. The gear in Studio or the dock opens **Floating dock** settings. The Windows tray menu also includes these settings. Drag the dotted grip between displays or edges and double-click to center. Relay remembers your position. If a monitor disconnects it uses the main display until the saved monitor returns.
+
+- Choose **Labeled** or **Compact**, a display and an edge. **All** includes completions from the last 30 minutes. **Active** shows running, waiting and failed sessions. **Alerts** keeps waiting and failed sessions. These filters apply only to the dock.
+- **Auto-hide** leaves an edge handle. Hover or click to expand. New matching sessions and alerts temporarily reveal it. New questions can surface again while the session is still waiting. Turning off **Animate robots** or enabling reduced motion disables the arrival effect.
+- Hover to preview the project, status, question and choices. Click to open a linked session or review a permission request in Studio. Right-click for details. The separate **Open in provider** button hands a request back without a decision.
+- Scroll to browse or click the counter to search all sessions. It shows extra sessions or an amber waiting count. **Reset to defaults** restores a visible, centered, labeled dock on the left.
 
 ## Windows permissions (optional preview)
 
@@ -68,7 +75,7 @@ Open **Needs you** in Overview or the dock. **Allow once** and **Deny** answer o
 
 ## Windows terminals
 
-Relay periodically checks shell process names, start times, owners, parent IDs and console visibility for your current Windows session. It recognizes PowerShell and Command Prompt in visible consoles and identifiable Windows Terminal tabs. **Unknown** means Relay can see the shell but cannot tell whether it is busy. No shell history, command lines, environment or screen contents are collected. Tab focus, pane layout, WSL and remote shells are unsupported. Restricted CIM access, hidden windows and other terminal hosts can prevent discovery.
+Relay periodically checks shell process names, start times, owners, parent IDs and console visibility for your current Windows session. It recognizes PowerShell and Command Prompt in visible consoles and identifiable Windows Terminal tabs. **Unknown** means Relay can see the shell but cannot tell whether it is busy. No shell history, command lines, environment or screen contents are collected. Clicking a discovered terminal or choosing **Focus terminal** attempts to activate a classic console or select a Windows Terminal tab. Relay rechecks the process owner and start time. On a tab click, the local helper compares console titles with accessible tab names in that terminal process. Titles stay in the helper. Matching is best effort. Duplicate, overridden or inaccessible titles and Windows focus restrictions can prevent a jump. Relay falls back to details on failure. Split-pane selection, WSL and remote shells are unsupported. Restricted CIM access, hidden windows and other terminal hosts can prevent discovery.
 
 ## Local data and limits
 

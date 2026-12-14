@@ -1,4 +1,4 @@
-# Only query process identity and console visibility. Never inspect shell contents.
+# Discovery queries process identity and console visibility. Only a focus request uses Title.
 $ErrorActionPreference = 'Stop'
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -16,6 +16,24 @@ public static class RelayConsole {
     [DllImport("kernel32.dll")] static extern bool FreeConsole();
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern uint GetConsoleTitle(System.Text.StringBuilder text, uint length);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hwnd, int cmd);
+    public static bool Activate(IntPtr hwnd) {
+        if (hwnd == IntPtr.Zero || !IsWindowVisible(hwnd)) return false;
+        if (IsIconic(hwnd)) ShowWindowAsync(hwnd,9);
+        return SetForegroundWindow(hwnd);
+    }
+    public static string Title(uint pid) {
+        FreeConsole();
+        if (!AttachConsole(pid)) return null;
+        try {
+            var value = new System.Text.StringBuilder(1024);
+            uint count = GetConsoleTitle(value,1024);
+            return count > 0 && count < 1023 ? value.ToString() : null;
+        } finally { FreeConsole(); }
+    }
     public static string Probe(uint pid) {
         FreeConsole();
         if (!AttachConsole(pid)) return null;
@@ -45,4 +63,4 @@ $rows = foreach ($p in ($items | Select-Object -First 256)) {
         }
     } catch { continue } # Shell exited during enumeration or access was denied.
 }
-ConvertTo-Json -InputObject @($rows) -Compress
+if (!$targetPid) { ConvertTo-Json -InputObject @($rows) -Compress }

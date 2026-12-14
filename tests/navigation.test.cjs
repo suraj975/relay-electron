@@ -77,3 +77,26 @@ test("unsupported, stale, forged and demo rows never open a link", async () => {
     false,
   );
 });
+
+test("primary dock clicks review approvals in Relay and fall back for ambiguous tabs", async () => {
+  const { activate } = require("../app/navigation.cjs");
+  const calls = [];
+  const handlers = {
+    openProvider: (r) => {
+      calls.push("open " + r.id);
+      return !!r.link;
+    },
+    reveal: (id) => calls.push("review " + id),
+  };
+  await activate({ ...codex, approval: {} }, handlers);
+  await activate(claude, handlers);
+  await activate({ id: "tab" }, handlers);
+  await activate(codex, { ...handlers, details: true });
+  assert.deepEqual(calls, [
+    "review test",
+    "open other",
+    "open tab",
+    "review tab",
+    "review test",
+  ]);
+});

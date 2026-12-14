@@ -302,6 +302,7 @@ function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
         add("Codex", r.id, r.label, r.cwd, status, r.updated_at * 1000, {
           link: "codex://threads/" + r.id,
           question: state.request?.title,
+          questionId: state.request?.id,
           choices: state.request?.options,
         });
       }
