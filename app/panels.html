@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Relay</title>
+    <link rel="stylesheet" href="panels.css" />
+    <script defer src="robot.js"></script>
+    <script defer src="panels.js"></script>
+  </head>
+  <body>
+    <div id="dock" hidden>
+      <button id="handle" aria-label="Show dock" hidden></button>
+      <div class="grip" title="Drag to either edge · Double-click to center">
+        <span class="logo"><i></i><i></i><i></i></span
+        ><span class="dots"></span>
+      </div>
+      <div class="rail"></div>
+      <button id="more" title="Find a session" aria-label="Find a session">
+        <span class="grid"></span><span id="count"></span>
+      </button>
+      <button
+        id="gear"
+        title="Dock settings"
+        aria-label="Dock settings"
+      ></button>
+    </div>
+    <div id="picker" hidden>
+      <div class="find">
+        <span class="logo"><i></i><i></i><i></i></span>
+        <input
+          type="search"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Search sessions and history"
+          aria-label="Search sessions and history"
+          aria-controls="results"
+          role="combobox"
+          aria-expanded="true"
+        />
+        <button
+          id="inbox"
+          title="Show sessions that need you"
+          aria-label="Needs you"
+        >
+          <span></span>
+        </button>
+      </div>
+      <div id="results" role="listbox" aria-label="Sessions"></div>
+      <footer>
+        <button id="all">All sessions</button
+        ><span>↑ ↓ &nbsp; Select &nbsp;&nbsp;&nbsp; ↵ &nbsp; Open</span
+        ><button id="quit">Quit</button>
+      </footer>
+    </div>
+  </body>
+</html>

@@ -1,8 +1,15 @@
 "use strict";
 const $ = (q) => document.querySelector(q);
-const states = ["Needs you", "Failed", "Running", "Finished", "Idle"];
-const dock = new URLSearchParams(location.search).get("mode") === "dock";
+const states = [
+  "Needs you",
+  "Failed",
+  "Running",
+  "Finished",
+  "Idle",
+  "Unknown",
+];
 let snapshot,
+  pendingFocus,
   view = "overview",
   project = "",
   status = "",
@@ -29,7 +36,7 @@ function bot(r) {
   b.append(
     el("i", "face"),
     el("i", "feet"),
-    el("i", "badge", ["?", "!", "≋", "✓", "z"][states.indexOf(r.status)]),
+    el("i", "badge", ["?", "!", "≋", "✓", "z", "–"][states.indexOf(r.status)]),
   );
   return b;
 }
@@ -41,11 +48,51 @@ function age(time) {
       ? Math.floor(d / 60) + "m"
       : Math.floor(d / 3600) + "h";
 }
+function permissionPanel(panel, r) {
+  const { cwd, tool, input } = r.approval;
+  const actions = el("div", "decisions");
+  // Capture this request's immutable ID, never the current selection.
+  function action(label, cls, behavior) {
+    return btn(label, cls, async () => {
+      for (const b of actions.children) b.disabled = true;
+      const ok =
+        behavior === "open"
+          ? await relay.act("open", r.id)
+          : await relay.decide(r.id, behavior);
+      if (!ok)
+        $("#notice").textContent =
+          "Request unavailable. Check the original provider.";
+    });
+  }
+  actions.append(
+    action("Deny", "deny", "deny"),
+    action("Allow once", "primary", "allow"),
+    action(
+      r.link ? "↗ Open in provider" : "Review in provider",
+      "",
+      r.link ? "open" : "defer",
+    ),
+  );
+  panel.append(
+    el("h4", "", "Working directory"),
+    el("pre", "folder", cwd),
+    el("h4", "", "Requested action · " + tool),
+    el("pre", "payload", input),
+    el(
+      "p",
+      "muted",
+      "Returns to the provider at " +
+        new Date(r.approval.expires).toLocaleTimeString(),
+    ),
+    actions,
+  );
+}
 function detail(id) {
   selected = id;
   const r = snapshot.rows.find((r) => r.id === id);
   const panel = $("#details");
   if (!r) {
+    panel.replaceChildren();
     $("dialog").close();
     return;
   }
@@ -54,19 +101,40 @@ function detail(id) {
     el("h2", "", r.title),
     el("p", "muted", r.project + "   /   " + r.provider + "   /   " + r.status),
   );
+  if (r.host)
+    panel.append(
+      el(
+        "p",
+        "muted",
+        r.host +
+          " · Activity unknown · Started " +
+          new Date(r.time).toLocaleString(),
+      ),
+    );
   if (r.question) {
     panel.append(el("h3", "", r.question));
     for (const option of r.choices || [])
       panel.append(el("p", "option", option));
   }
-  if (r.link) {
+  if (r.approval && !snapshot.demo) permissionPanel(panel, r);
+  else if (r.link || r.host) {
     panel.append(
-      btn("Open in " + r.provider + "  ↗", "primary", async () => {
-        if (!(await relay.act("open", r.id)))
-          panel.append(
-            el("p", "", "Unable to open the session. Check the provider app."),
-          );
-      }),
+      btn(
+        r.host ? "Focus terminal ↗" : "Open in " + r.provider + "  ↗",
+        "primary",
+        async () => {
+          if (!(await relay.act("open", r.id)))
+            panel.append(
+              el(
+                "p",
+                "",
+                r.host
+                  ? "No unique accessible terminal found. Switch to the tab manually."
+                  : "Unable to open the session. Check the provider app.",
+              ),
+            );
+        },
+      ),
     );
   } else
     panel.append(
@@ -80,25 +148,6 @@ function detail(id) {
     );
   if (!$("dialog").open) $("dialog").showModal();
 }
-function show(id) {
-  if (dock) relay.act("show", id);
-  else detail(id);
-}
-function mini(rows) {
-  const area = $(".rail");
-  const offset = area.scrollTop;
-  area.replaceChildren();
-  for (const r of rows) {
-    const b = btn("", "mini " + tone(r), () => show(r.id));
-    b.append(bot(r), el("small", "", r.project));
-    b.title = [r.provider, r.title, r.status, r.question]
-      .filter(Boolean)
-      .join(" · ");
-    area.append(b);
-  }
-  if (!rows.length) area.append(el("small", "muted", "No sessions"));
-  area.scrollTop = offset;
-}
 function render() {
   if (!snapshot) return;
   const rows = snapshot.rows
@@ -107,7 +156,6 @@ function render() {
       (a, b) =>
         states.indexOf(a.status) - states.indexOf(b.status) || b.time - a.time,
     );
-  if (dock) return mini(rows);
   const list = view === "timeline" ? snapshot.events : rows;
   const projects = [...new Set(list.map((r) => r.project))].sort();
   if (!projects.includes(project)) project = "";
@@ -271,14 +319,14 @@ function render() {
         const info = el("span", "info");
         info.append(
           el("b", "", r.title),
-          el("small", "", r.question || r.project),
+          el("small", "", r.question || r.host || r.project),
         );
         b.append(
           bot(r),
           info,
           el("span", "provider", r.provider),
           el("span", "status", r.status),
-          el("small", "age", age(r.time)),
+          el("small", "age", r.host ? "—" : age(r.time)),
           el("span", "arrow", "›"),
         );
         body.append(b);
@@ -287,22 +335,7 @@ function render() {
   }
   body.scrollTop = offset;
 }
-if (dock) {
-  document.body.className = "dock";
-  const grip = el("div", "grip", "⠿");
-  grip.title = "Drag to either edge";
-  grip.onpointerdown = (e) => grip.setPointerCapture(e.pointerId);
-  grip.onpointermove = (e) => {
-    if (grip.hasPointerCapture(e.pointerId)) relay.act("move");
-  };
-  grip.onlostpointercapture = () => relay.act("save");
-  document.body.replaceChildren(
-    grip,
-    el("div", "rail"),
-    btn("Studio", "dockHome", () => relay.act("show")),
-    btn("Hide", "dockHide", () => relay.act("dock")),
-  );
-} else {
+{
   for (const b of document.querySelectorAll("nav button"))
     b.onclick = () => {
       view = b.id;
@@ -314,26 +347,55 @@ if (dock) {
     page = 0;
     render();
   };
+  $("#dockSettings").onclick = () => relay.act("settings");
   $("#toggle").onclick = () => relay.act("dock");
   $("#close").onclick = () => $("dialog").close();
   $("dialog").onclose = () => {
+    $("#details").replaceChildren();
     selected = "";
   };
-  relay.focus((id) => {
-    if (id === "search") $("#search").focus();
-    else if (id) detail(id);
-  });
+  relay.focus(focusSession);
   window.onkeydown = (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key === "f") $("#search").focus();
   };
+}
+function focusSession(id) {
+  if (!snapshot) {
+    pendingFocus = id;
+    return;
+  }
+  if (id?.scope) {
+    $("dialog").close();
+    view = id.scope === "history" ? "timeline" : "overview";
+    status = id.scope === "inbox" ? "Needs you" : "";
+    project = "";
+    query = id.query.trim().toLowerCase();
+    $("#search").value = id.query;
+    render();
+    $("#content").scrollTop = 0;
+  } else if (id === "search") $("#search").focus();
+  else if (id) detail(id);
 }
 function receive(next) {
   if (!next) return;
   const old = snapshot;
   snapshot = next;
+  if (pendingFocus) {
+    focusSession(pendingFocus);
+    pendingFocus = null;
+  }
   if (!old || JSON.stringify(old) !== JSON.stringify(next)) {
+    const incoming = next.rows.some(
+      (r) => r.approval && !old?.rows.some((prev) => prev.id === r.id),
+    );
     render();
-    if (selected) detail(selected);
+    if (incoming && view === "overview") $("#content").scrollTop = 0;
+    if (
+      selected &&
+      JSON.stringify(old?.rows.find((r) => r.id === selected)) !==
+        JSON.stringify(next.rows.find((r) => r.id === selected))
+    )
+      detail(selected);
   }
 }
 relay.observe(receive);

@@ -149,7 +149,6 @@ h4 {
 .info small,
 .agentName,
 .agent small,
-.mini small,
 .change span,
 .change small,
 h1 {
@@ -213,6 +212,7 @@ time {
 .tone3 {
   --tone: #c9aeff;
 }
+.tone5,
 .tone4 {
   --tone: #9eb8e3;
 }
@@ -495,6 +495,32 @@ dialog {
 dialog::backdrop {
   background: #0009;
 }
+dialog:has(.decisions) {
+  width: min(680px, 85vw);
+  max-height: 90vh;
+  overflow-y: auto;
+}
+#details pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #10131b;
+  border-radius: 8px;
+  padding: 12px;
+  user-select: text;
+}
+.payload {
+  max-height: 35vh;
+  overflow: auto;
+}
+.decisions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.deny {
+  color: #ffaaa7;
+}
 .primary {
   color: #0c241c;
   background: var(--mint);
@@ -507,51 +533,6 @@ dialog::backdrop {
   padding: 10px 13px;
   background: #252b38;
   border-radius: 7px;
-}
-html:has(.dock) {
-  background: transparent;
-}
-.dock {
-  background: #151b29;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  padding: 4px;
-  border: 1px solid #4c605f;
-  border-radius: 22px;
-  text-align: center;
-}
-.grip {
-  color: var(--mint);
-  cursor: grab;
-  font-size: 20px;
-  user-select: none;
-  touch-action: none;
-}
-.rail {
-  overflow-y: auto;
-  scrollbar-width: none;
-  flex: 1;
-}
-.mini {
-  padding: 6px 2px;
-  width: 100%;
-}
-.mini small {
-  color: var(--tone);
-  font-size: 11px;
-  margin-top: 4px;
-}
-.dockHome,
-.dockHide {
-  color: var(--mint);
-  padding: 6px;
-  font-size: 12px;
-  background: #243238;
-}
-.dockHide {
-  background: none;
-  color: #bbc3d4;
 }
 @media (max-width: 1050px) {
   header {
@@ -588,5 +569,29 @@ html:has(.dock) {
   }
   .loft {
     min-height: 390px;
+  }
+}
+#dockSettings {
+  padding: 6px;
+  font-size: 19px;
+  color: var(--muted);
+}
+#dockSettings:hover {
+  color: var(--mint);
+}
+@media (max-width: 900px) {
+  header {
+    padding: 0 10px;
+    gap: 4px;
+  }
+  .tools {
+    gap: 4px;
+  }
+  nav button,
+  #toggle {
+    padding-inline: 7px;
+  }
+  header input {
+    width: 108px;
   }
 }

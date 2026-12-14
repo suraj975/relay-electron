@@ -1,0 +1,91 @@
+const defaults = {
+  on: process.platform === "win32",
+  right: false,
+  fraction: 0.5,
+  display: null,
+  animate: true,
+  autoHide: false,
+  compact: false,
+  filter: "All",
+};
+
+function preferences(input = {}) {
+  const clean = { ...defaults };
+  for (const k of ["on", "right", "animate", "autoHide", "compact"])
+    if (typeof input?.[k] === "boolean") clean[k] = input[k];
+  if (Number.isSafeInteger(input?.display)) clean.display = input.display;
+  if (Number.isFinite(input?.fraction))
+    clean.fraction = Math.min(1, Math.max(0, input.fraction));
+  if (["All", "Active", "Alerts"].includes(input?.filter))
+    clean.filter = input.filter;
+  return clean;
+}
+function dockRows(rows, filter, now = Date.now()) {
+  return rows.filter((r) => {
+    if (r.status === "Needs you" || r.status === "Failed") return true;
+    if (filter === "Alerts") return false;
+    if (filter === "Active") return r.status === "Running";
+    return r.status !== "Finished" || r.time > now - 1800000;
+  });
+}
+function arrivals(before, rows) {
+  const old = new Map(before.map((r) => [r.id, r]));
+  const changed = [],
+    alerts = [];
+  let added = false;
+  let resumed = false;
+  for (const r of rows) {
+    const p = old.get(r.id);
+    if (!p) added = true;
+    if (r.status === "Running" && p?.status !== "Running") resumed = true;
+    if (
+      p?.status !== r.status ||
+      (r.status === "Needs you" &&
+        (r.questionId !== p.questionId ||
+          r.question !== p.question ||
+          JSON.stringify(r.choices) !== JSON.stringify(p.choices)))
+    ) {
+      changed.push(r.id);
+      if (r.status === "Needs you" || r.status === "Failed") alerts.push(r.id);
+    }
+  }
+  return { changed, alerts, reveal: added || resumed || alerts.length > 0 };
+}
+function bounds(a, prefs, count, tucked = false) {
+  const size = prefs.compact ? 44 : 72;
+  const slots = Math.min(
+    count,
+    6,
+    Math.max(1, Math.floor((a.height - 132) / size)),
+  );
+  const h = slots * size + 103;
+  const width = tucked ? 16 : size + 10;
+  const height = tucked ? 78 : h;
+  const inset = tucked ? 0 : 6;
+  return {
+    x: prefs.right ? a.x + a.width - width - inset : a.x + inset,
+    y:
+      a.y +
+      8 +
+      Math.round(
+        prefs.fraction * Math.max(0, a.height - h - 16) + (h - height) / 2,
+      ),
+    width,
+    height,
+  };
+}
+function beside(a, rail, right, center, width, height) {
+  const cap = (v, start, travel) =>
+    Math.round(Math.max(start + 6, Math.min(start + travel - 6, v)));
+  return {
+    x: cap(
+      right ? rail.x - width - 9 : rail.x + rail.width + 9,
+      a.x,
+      a.width - width,
+    ),
+    y: cap(rail.y + center - height / 2, a.y, a.height - height),
+    width,
+    height,
+  };
+}
+module.exports = { preferences, dockRows, arrivals, bounds, beside };

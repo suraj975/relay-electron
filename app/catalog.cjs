@@ -54,7 +54,7 @@ function alive(pid) {
     return e.code === "EPERM";
   }
 }
-const active = ["Running", "Idle", "Needs you", "Failed", "Finished"];
+const active = ["Running", "Idle", "Needs you", "Failed", "Finished", "Unknown"];
 function phase(input) {
   const p = String(input).toLowerCase();
   if (
@@ -91,6 +91,18 @@ function event(state, row) {
   const p = row?.payload;
   if (!p) return;
   const type = p.type;
+  // Windows may leave LastWriteTime unchanged until the rollout writer closes.
+  // Only count activity within a turn, not a thread rename or settings update.
+  if (
+    row.type === "response_item" ||
+    row.type === "token_usage_record" ||
+    (row.type === "event_msg" &&
+      type !== "thread_settings_applied" &&
+      type !== "thread_name_updated")
+  ) {
+    const at = Date.parse(row.timestamp);
+    if (Number.isFinite(at)) state.activityAt = at;
+  }
   if (row.type === "event_msg") {
     if (
       [
@@ -222,7 +234,7 @@ function follow(file, cache) {
   }
   return s;
 }
-function scan(home, cache = new Map(), now = Date.now()) {
+function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
   const result = new Map(),
     warnings = [],
     seen = new Set();
@@ -296,12 +308,20 @@ function scan(home, cache = new Map(), now = Date.now()) {
           continue;
         }
         let status = state.request ? "Needs you" : state.status;
-        const age = now - state.mtimeMs;
+        const activity =
+          state.activityAt && state.activityAt <= now + 60000
+            ? state.activityAt
+            : Math.max(state.mtimeMs, r.updated_at * 1000);
+        const age = now - activity;
         if (status === "Finished" && age > 1800000) continue;
         if (status === "Running" && age > 300000) status = "Idle";
-        add("Codex", r.id, r.label, r.cwd, status, r.updated_at * 1000, {
+        add("Codex", r.id, r.label, r.cwd, status, activity, {
           link: "codex://threads/" + r.id,
+          workingWhileWaiting: Boolean(
+            state.request?.async && state.status === "Running" && age <= 300000,
+          ),
           question: state.request?.title,
+          questionId: state.request?.id,
           choices: state.request?.options,
         });
       }
@@ -312,6 +332,11 @@ function scan(home, cache = new Map(), now = Date.now()) {
     }
   }
   for (const file of cache.keys()) if (!seen.has(file)) cache.delete(file);
+  // A matching manual feed supplies richer, explicit job metadata.
+  for (const t of terminals)
+    add("Terminal", t.id, t.title, "", "Unknown", t.started, {
+      host: t.host,
+    });
   const dir = path.join(home, ".relay", "providers");
   for (const f of files(dir).filter((n) => n.endsWith(".json"))) {
     const v = json(dir, f);
