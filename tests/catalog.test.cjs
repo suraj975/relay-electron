@@ -132,6 +132,56 @@ test("Codex SQLite discovery, partial writes, questions, completion, reply and a
   assert.equal(get(), undefined);
   assert.equal(cache.size, 0);
 });
+test("fresh events keep a Windows rollout active even when its open file has a stale modification time", (t) => {
+  let db;
+  const h = home(t, () => db?.close()),
+    cache = new Map();
+  const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+  const f = path.join(h, ".codex/sessions", id + ".jsonl");
+  const now = Date.now(),
+    old = now - 13 * 3600000;
+  db = new DatabaseSync(path.join(h, ".codex/state_5.sqlite"));
+  db.exec(
+    "CREATE TABLE threads (id text,title text,cwd text,rollout_path text,updated_at integer,source text,archived integer)",
+  );
+  db.prepare("INSERT INTO threads VALUES (?,?,?,?,?,?,0)").run(
+    id,
+    "Test",
+    "/demo",
+    f,
+    Math.floor(now / 1000),
+    "vscode",
+  );
+  const get = (at) => scan(h, cache, at).rows[0];
+  function write(at, type, fields = {}) {
+    fs.appendFileSync(
+      f,
+      JSON.stringify({
+        timestamp: new Date(at).toISOString(),
+        type: "event_msg",
+        payload: { type, ...fields },
+      }) + "\n",
+    );
+    fs.utimesSync(f, new Date(old), new Date(old));
+  }
+  write(now - 1000, "task_started");
+  assert.equal(get(now).status, "Running");
+  assert.equal(get(now + 301000).status, "Idle");
+  write(now + 302000, "item_completed");
+  assert.equal(get(now + 303000).status, "Running");
+  write(now + 304000, "request_user_input_async", {
+    call_id: "one",
+    questions: [{ title: "Choose" }],
+  });
+  assert.equal(get(now + 305000).workingWhileWaiting, true);
+  assert.equal(get(now + 305000).status, "Needs you");
+  write(now + 306000, "user_input_response", { call_id: "one" });
+  assert.equal(get(now + 307000).status, "Running");
+  write(now + 308000, "task_complete");
+  assert.equal(get(now + 309000).status, "Finished");
+  write(now + 2200000, "thread_settings_applied");
+  assert.equal(get(now + 2200000), undefined);
+});
 test("plain messages cannot raise approvals and cancelled requests clear", () => {
   const s = {};
   event(s, {

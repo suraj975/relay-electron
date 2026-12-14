@@ -102,6 +102,21 @@ function rail(rows) {
   const area = $(".rail"),
     offset = area.scrollTop;
   counter(rows);
+  // Streaming updates advance timestamps every second. Preserve the actual
+  // buttons, pointer capture and preview while their contents and order match.
+  if (
+    !arriving &&
+    rows.length === tiles.length &&
+    rows.every(
+      (r, i) =>
+        JSON.stringify({ ...r, time: tiles[i].row.time }) ===
+        JSON.stringify(tiles[i].row),
+    )
+  ) {
+    draw();
+    return;
+  }
+  unpeek();
   const counts = new Map();
   for (const r of rows) counts.set(r.project, (counts.get(r.project) || 0) + 1);
   const focused = document.activeElement?.dataset.id;
@@ -110,6 +125,7 @@ function rail(rows) {
     const b = element("button", "mini status" + colors.indexOf(r.status));
     b.dataset.id = r.id;
     const caption =
+      r.provider === "Codex" ||
       !r.project ||
       counts.get(r.project) > 1 ||
       /-[0-9a-f]{6,}$/i.test(r.project)
@@ -125,6 +141,7 @@ function rail(rows) {
         r.title,
         r.project,
         r.status,
+        r.workingWhileWaiting ? "Running" : "",
         r.question,
         "Right-click for details",
       ]
@@ -134,7 +151,7 @@ function rail(rows) {
     const peek = () => {
       clearTimeout(previewTimer);
       previewTimer = setTimeout(() => {
-        if (!b.isConnected || tucked) return;
+        if (!b.isConnected || snapshot.tucked) return;
         const rect = b.getBoundingClientRect();
         relay.act("peek", { id: r.id, center: rect.y + rect.height / 2 });
       }, 180);
@@ -163,7 +180,12 @@ function rail(rows) {
     return { canvas, b, row: r, seed: i * 1.27 };
   });
   area.scrollTop = offset;
-  const target = tiles.find(({ row }) => arriving?.alerts.includes(row.id));
+  const target =
+    tiles.find(({ row }) => arriving?.alerts.includes(row.id)) ||
+    tiles.find(
+      ({ row }) =>
+        row.status === "Running" && arriving?.changed.includes(row.id),
+    );
   if (target) target.b.scrollIntoView({ block: "nearest" });
   arriving = null;
   draw();
@@ -337,7 +359,6 @@ function receive(next) {
       arriving = next.arrival;
       if (arriving.reveal) holdUntil = performance.now() + 4250;
     }
-    unpeek();
   }
   snapshot = next;
   render();

@@ -9,7 +9,9 @@ function preview(row) {
   $("status").textContent = row.approval
     ? "Approval"
     : row.question
-      ? "Question"
+      ? row.workingWhileWaiting
+        ? "Running · Question"
+        : "Question"
       : row.status;
   $("status").className =
     { "Needs you": "waiting", Failed: "failed", Running: "running" }[
@@ -37,6 +39,7 @@ function preview(row) {
       : minutes < 60
         ? minutes + "m ago"
         : Math.floor(minutes / 60) + "h ago";
+  relay.act("preview-ready", row.id);
 }
 const groups = {
   right: [false, true],
@@ -85,5 +88,11 @@ if (!isPreview) {
   };
 }
 const render = isPreview ? preview : paint;
-relay.observe(render);
-relay.read().then(render);
+let received = false;
+relay.observe((state) => {
+  received = true;
+  render(state);
+});
+relay.read().then((state) => {
+  if (!received) render(state);
+});

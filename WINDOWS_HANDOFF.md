@@ -17,6 +17,16 @@ Start from the latest branch head. Preserve local work, check `git status -sb`, 
 5. Check Windows Terminal tabs with distinct console titles, duplicate titles, reordered tabs, closed shells and a standalone classic console. Validate correct targeting or fallback without guessing. The focus helper uses Windows UI Automation. Record any unsupported title or accessibility cases without disclosing private data.
 6. Fix reproducible problems, rerun tests and packaged smoke, record results, then push only to this branch. Separate physical Windows verification from CI fixture results.
 
+## Windows x64 dock verification
+
+Tested with Node.js 22.24.0 and Electron 45.7.0. The machine had Claude Code 2.1.341 and Codex CLI 0.177.0 installed.
+
+- All 26 tests passed. The regression suite simulates an open Codex file with a stale Windows modification time, resumed work, a pending question, an answer and completion.
+- Development smoke and two consecutive packaged smoke runs passed with fictional sessions. They covered the first preview, a streaming timestamp update, a title change while hidden, a repeated question, filters, both edges, compact mode, reset and search.
+- Live checks on the portable build showed two Claude conversations and one active Codex thread in the dock and search. Clicking each Claude robot selected the corresponding conversation heading. The Codex robot showed ongoing activity alongside a question. Its link matched the current thread ID and clicking it raised no extra Relay dialog. The final Codex pane was not independently verified.
+- After the question was answered, the live dock showed the Codex thread as Running with no pending question. Studio stayed hidden on launch.
+- Provider settings were unchanged. Real Allow once and Deny prompts, terminal tab focus and ordering, classic console focus, mixed-DPI display changes and physical monitor removal still need hands-on checks. The isolated tests do not establish these results.
+
 ## Previous Windows verification record
 
 Local x64 checks used Node.js 22.24.0 and Electron 45.7.0. Installed CLI versions were Codex 0.177.0 and Claude Code 2.1.341. Version detection alone does not establish end-to-end support.

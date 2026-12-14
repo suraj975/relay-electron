@@ -73,11 +73,11 @@ function paintRobot(canvas, row, time, over) {
   ctx.strokeStyle =
     light + (over ? "e5" : hot ? "dc" : run ? "57" : idle ? "29" : "8f");
   ctx.stroke();
-  if (run) {
+  if (run || row.workingWhileWaiting) {
     const a = time * 1.6;
     ctx.beginPath();
     ctx.arc(36, 28, 23.5, a, a + 1.85);
-    ctx.strokeStyle = light;
+    ctx.strokeStyle = "#5df1bd";
     ctx.lineWidth = 2;
     ctx.stroke();
     disk(36 + 23.5 * cos(a + 1.85), 28 + 23.5 * sin(a + 1.85), 1.75, "#c2ffea");

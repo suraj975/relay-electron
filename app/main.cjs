@@ -129,7 +129,8 @@ function broadcast() {
     !state.rows.some(
       (r) =>
         r.id === previewRow.id &&
-        JSON.stringify(r) === JSON.stringify(previewRow),
+        JSON.stringify({ ...r, time: previewRow.time }) ===
+          JSON.stringify(previewRow),
     )
   )
     hidePreview();
@@ -231,9 +232,6 @@ function showPreview({ id, center } = {}) {
       preview = null;
       previewRow = null;
     });
-    preview.once("ready-to-show", () => {
-      if (previewRow) preview?.showInactive();
-    });
   }
   const rect = dock.getBounds(),
     area = screen.getDisplayMatching(rect).workArea;
@@ -242,7 +240,6 @@ function showPreview({ id, center } = {}) {
     rail.beside(area, rect, settings.right, center, 326, height),
   );
   preview.webContents.send("snapshot", row);
-  if (!preview.webContents.isLoading()) preview.showInactive();
 }
 function openSettings() {
   hidePreview();
@@ -346,6 +343,8 @@ function toggleDock(on) {
   if (on) {
     if (!dock || dock.isDestroyed()) {
       dock = windowFor("dock");
+      // Real pointer events can open a different card before the synthetic hover.
+      if (smoke) dock.setIgnoreMouseEvents(true);
       dock.on("closed", () => {
         dock = null;
         if (quitting) return;
@@ -435,7 +434,15 @@ ipcMain.handle("decision", (e, id, behavior) => {
   return broker?.decide(id, behavior) ?? false;
 });
 ipcMain.handle("action", async (e, type, id) => {
-  if (!trust(e) || e.sender === preview?.webContents) return false;
+  if (!trust(e)) return false;
+  if (e.sender === preview?.webContents) {
+    // A newly loaded window can be ready before the asynchronous row arrives.
+    // Ignore late renders after the pointer moved off this robot.
+    if (type !== "preview-ready" || !previewRow || id !== previewRow.id)
+      return false;
+    preview.showInactive();
+    return true;
+  }
   if (e.sender === preferencesWindow?.webContents) {
     if (type === "close") {
       preferencesWindow.close();
@@ -640,7 +647,10 @@ async function verify(w) {
     'document.querySelector(".mini").dispatchEvent(new PointerEvent("pointerenter"))',
   );
   await waitFor(
-    () => preview?.isVisible() && !preview.webContents.isLoading(),
+    () =>
+      previewRow?.id === data.rows[0].id &&
+      preview?.isVisible() &&
+      !preview.webContents.isLoading(),
     "hover preview",
   );
   assert.equal(
@@ -650,6 +660,21 @@ async function verify(w) {
     data.rows[0].question,
   );
   await capture(preview, "preview");
+  await rail('window.hoveredButton = document.querySelector(".mini"); true');
+  update({
+    ...data,
+    rows: data.rows.map((r, i) =>
+      i === 0 ? { ...r, time: r.time + 1000 } : r,
+    ),
+  });
+  await waitFor(
+    () => rail("snapshot.rows[0].time === " + data.rows[0].time),
+    "live timestamp refresh",
+  );
+  assert(
+    await rail('window.hoveredButton === document.querySelector(".mini")'),
+  );
+  assert(preview.isVisible());
   await rail('document.querySelector("#gear").click()');
   await waitFor(
     () =>
@@ -689,8 +714,27 @@ async function verify(w) {
     () => rail('!document.querySelector("#handle").hidden'),
     "edge handle",
   );
+  // A title may change while the dock is hidden. Reuse those buttons on expand.
+  update({
+    ...data,
+    rows: data.rows.map((r, i) =>
+      i === 0 ? { ...r, title: "Renamed while hidden" } : r,
+    ),
+  });
+  await waitFor(
+    () =>
+      rail('snapshot.tucked && snapshot.rows[0].title==="Renamed while hidden"'),
+    "hidden dock refresh",
+  );
   await rail('document.querySelector("#handle").click()');
-  await waitFor(() => !tucked, "reveal from edge");
+  await waitFor(() => rail("!snapshot.tucked"), "reveal from edge");
+  await rail(
+    'document.querySelector(".mini").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await waitFor(
+    () => preview?.isVisible() && previewRow?.title === "Renamed while hidden",
+    "preview after expanding refreshed dock",
+  );
   await rail('relay.act("tuck")');
   await waitFor(() => tucked, "collapse again");
   const original = data;

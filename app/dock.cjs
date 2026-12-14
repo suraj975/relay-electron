@@ -33,9 +33,11 @@ function arrivals(before, rows) {
   const changed = [],
     alerts = [];
   let added = false;
+  let resumed = false;
   for (const r of rows) {
     const p = old.get(r.id);
     if (!p) added = true;
+    if (r.status === "Running" && p?.status !== "Running") resumed = true;
     if (
       p?.status !== r.status ||
       (r.status === "Needs you" &&
@@ -47,7 +49,7 @@ function arrivals(before, rows) {
       if (r.status === "Needs you" || r.status === "Failed") alerts.push(r.id);
     }
   }
-  return { changed, alerts, reveal: added || alerts.length > 0 };
+  return { changed, alerts, reveal: added || resumed || alerts.length > 0 };
 }
 function bounds(a, prefs, count, tucked = false) {
   const size = prefs.compact ? 44 : 72;

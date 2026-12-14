@@ -79,6 +79,13 @@ test("new question in a waiting session reveals the dock once, even with identic
   assert.equal(arrivals([], [{ id: "b", status: "Idle" }]).reveal, true);
   assert.equal(arrivals([first], []).reveal, false);
 });
+test("a resumed session reveals the dock once while streaming", () => {
+  const idle = { id: "one", status: "Idle", time: 1 };
+  const busy = { ...idle, status: "Running", time: 2 };
+  assert.equal(arrivals([idle], [busy]).reveal, true);
+  assert.equal(arrivals([busy], [{ ...busy, time: 3 }]).reveal, false);
+  assert.deepEqual(dockRows([busy], "Active"), [busy]);
+});
 test("both edges, compact sizing and preview placement on a secondary display", () => {
   for (const right of [false, true])
     for (const compact of [false, true])
