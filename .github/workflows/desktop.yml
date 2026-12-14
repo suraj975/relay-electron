@@ -35,7 +35,7 @@ jobs:
           $app = Start-Process -FilePath $exe.Path -ArgumentList '--smoke' -PassThru -Wait
           if ($app.ExitCode -ne 0) { throw "Packaged smoke test exited with $($app.ExitCode)" }
       - name: Share the tested Windows preview
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/feature/windows-integrations'
+        if: runner.os == 'Windows' && github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: RelayDesktop-Windows-x64

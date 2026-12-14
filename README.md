@@ -1,8 +1,8 @@
 # Relay Desktop · Electron preview
 
-[![Desktop tests](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml/badge.svg?branch=feature%2Fwindows-integrations)](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations)
+[![Desktop tests](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml/badge.svg?branch=main)](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Amain)
 
-**Windows development branch** · [Verification and remaining live checks](WINDOWS_HANDOFF.md). The preview includes automatic shell discovery and optional permission callbacks. To try it, sign in to GitHub, open the latest successful [branch build](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Afeature%2Fwindows-integrations), and download **RelayDesktop-Windows-x64** under Artifacts. Extract the entire ZIP and launch `RelayDesktop.exe`. This portable build is unsigned. The ZIP expires after 14 days.
+**Windows preview** · Sign in to GitHub, open the latest successful [build from main](https://github.com/suraj975/relay-electron/actions/workflows/desktop.yml?query=branch%3Amain+event%3Apush), and download **RelayDesktop-Windows-x64** under Artifacts. Extract the entire ZIP and launch `RelayDesktop.exe`. This portable build is unsigned. The ZIP expires after 14 days. See [Windows verification and remaining live checks](WINDOWS_HANDOFF.md).
 
 Follow local Claude Code and Codex sessions from a single window. Filter by project, see who needs input, and open supported sessions in the original tool. This is a separate Electron app for macOS, Windows and Linux. The [native Mac edition](https://github.com/suraj975/relay-macos) also offers direct approval routing and deeper terminal integration.
 
@@ -13,7 +13,7 @@ Follow local Claude Code and Codex sessions from a single window. Filter by proj
 Install Git and Node.js 22.12 or newer. Node 24 is recommended. A network connection is needed to download Electron and dependencies.
 
 ```sh
-git clone --branch feature/windows-integrations https://github.com/suraj975/relay-electron.git
+git clone https://github.com/suraj975/relay-electron.git
 cd relay-electron
 npm ci
 npm run demo
@@ -48,6 +48,14 @@ Run packaging on the target OS. Each build creates a runnable application folder
 ![Timeline with synthetic session events](docs/timeline.png)
 
 ## Floating dock
+
+On Windows, close Studio with **X** to keep the dock running in the tray. Click a robot to open its linked session directly, or click the counter to search all sessions.
+
+<p align="center">
+  <img src="docs/dock.png" width="82" alt="Floating dock with one running session, five idle sessions and 14 more sessions">
+  &nbsp;
+  <img src="docs/quick-search.png" width="505" alt="Quick search showing the same fictional sessions and their running or idle status">
+</p>
 
 Use **Show dock** in Studio or press **Ctrl+Shift+D** (**⌘⇧D** on Mac) while Relay is running. The gear in Studio or the dock opens **Floating dock** settings. The Windows tray menu also includes these settings. Drag the dotted grip between displays or edges and double-click to center. Relay remembers your position. If a monitor disconnects it uses the main display until the saved monitor returns.
 
