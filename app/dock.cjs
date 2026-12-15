@@ -20,6 +20,21 @@ function preferences(input = {}) {
     clean.filter = input.filter;
   return clean;
 }
+// Streaming, approval pauses and completion belong to the same run.
+function trackUse(old, row, now) {
+  const resumed =
+    row.status === "Running" &&
+    old &&
+    !["Running", "Needs you"].includes(old.status);
+  return {
+    status: row.status,
+    usedAt: resumed ? now : (old?.usedAt ?? (row.time || now)),
+  };
+}
+function ordered(rows, last) {
+  const use = (r) => last.get(r.sourceId ?? r.id)?.usedAt ?? r.time;
+  return [...rows].sort((a, b) => use(b) - use(a) || a.id.localeCompare(b.id));
+}
 function dockRows(rows, filter, now = Date.now()) {
   return rows.filter((r) => {
     if (r.status === "Needs you" || r.status === "Failed") return true;
@@ -88,4 +103,12 @@ function beside(a, rail, right, center, width, height) {
     height,
   };
 }
-module.exports = { preferences, dockRows, arrivals, bounds, beside };
+module.exports = {
+  preferences,
+  trackUse,
+  ordered,
+  dockRows,
+  arrivals,
+  bounds,
+  beside,
+};

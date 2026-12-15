@@ -83,12 +83,13 @@ function scheduleHide() {
 }
 function counter(rows) {
   const { compact } = snapshot;
-  const waiting = rows.filter((r) => r.status === "Needs you").length;
+  const pending = rows.filter((r) => r.status === "Needs you");
+  const waiting = pending.length;
   const slots = Math.round((innerHeight - 103) / (compact ? 44 : 72));
   panel.classList.toggle("waiting", waiting > 0);
   $(".grid").hidden = waiting > 0 || compact;
   $("#count").textContent = waiting
-    ? (rows[0].question ? "?  " : "!  ") + waiting
+    ? (pending[0].question ? "?  " : "!  ") + waiting
     : rows.length > slots
       ? "+" + (rows.length - slots)
       : "All";
@@ -208,6 +209,7 @@ function pick(r) {
 }
 function list(rows, reset) {
   const term = input.value.trim().toLowerCase();
+  const visible = new Set(snapshot.recent);
   const recent = new Map(rows.map((r) => [r.id, r]));
   if (term)
     for (const e of snapshot.events)
@@ -218,7 +220,7 @@ function list(rows, reset) {
           .join(" ")
           .toLowerCase()
           .includes(term)
-      : r.status !== "Finished",
+      : visible.has(r.id),
   );
   $("#inbox span").textContent = rows.filter(
     (r) => r.status === "Needs you",
@@ -268,14 +270,8 @@ function list(rows, reset) {
 }
 function render(reset = false) {
   if (!snapshot) return;
-  const rows = snapshot.rows
-    .slice()
-    .sort(
-      (a, b) =>
-        colors.indexOf(a.status) - colors.indexOf(b.status) || b.time - a.time,
-    );
-  if (dock) rail(rows);
-  else list(rows, reset);
+  if (dock) rail(snapshot.rows);
+  else list(snapshot.rows, reset);
 }
 if (dock) {
   const grip = $(".grip");

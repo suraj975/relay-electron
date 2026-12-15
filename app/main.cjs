@@ -69,7 +69,7 @@ function update(next) {
         status: row.status,
         at: demo ? row.time : now,
       });
-    entries.set(row.id, { status: row.status });
+    entries.set(row.id, rail.trackUse(old, row, now));
   }
   last = entries;
   events = events
@@ -102,6 +102,21 @@ function dockState(state) {
     arrival,
     showDock: settings.on,
   };
+}
+function panelState(sender, state) {
+  if (sender === dock?.webContents) {
+    const view = dockState(state);
+    return { ...view, rows: rail.ordered(view.rows, last) };
+  }
+  if (sender === picker?.webContents) {
+    const rows = rail.ordered(state.rows, last);
+    return {
+      ...state,
+      rows,
+      recent: rail.dockRows(rows, "All").map((r) => r.id),
+    };
+  }
+  return state;
 }
 function configState() {
   return {
@@ -145,7 +160,7 @@ function broadcast() {
   }
   for (const w of windows) {
     if (w.isDestroyed() || w === preview || w === preferencesWindow) continue;
-    w.webContents.send("snapshot", w === dock ? dockState(state) : state);
+    w.webContents.send("snapshot", panelState(w.webContents, state));
   }
 }
 function windowFor(mode) {
@@ -421,8 +436,7 @@ ipcMain.handle("read", (e) => {
   if (!trust(e)) return null;
   if (e.sender === preview?.webContents) return previewRow;
   if (e.sender === preferencesWindow?.webContents) return configState();
-  if (e.sender === dock?.webContents) return dockState(snapshot());
-  return snapshot();
+  return panelState(e.sender, snapshot());
 });
 ipcMain.handle("decision", (e, id, behavior) => {
   if (
@@ -724,7 +738,9 @@ async function verify(w) {
   });
   await waitFor(
     () =>
-      rail('snapshot.tucked && snapshot.rows[0].title==="Renamed while hidden"'),
+      rail(
+        'snapshot.tucked && snapshot.rows[0].title==="Renamed while hidden"',
+      ),
     "hidden dock refresh",
   );
   await rail('document.querySelector("#handle").click()');
@@ -763,12 +779,55 @@ async function verify(w) {
     "restore dock defaults",
   );
   await prefs('document.querySelector("#close").click()');
+  update({
+    ...data,
+    rows: data.rows.map((r, i) => {
+      if (i === 0)
+        return {
+          ...r,
+          status: "Finished",
+          question: undefined,
+          choices: undefined,
+        };
+      if (i === 1) return { ...r, status: "Needs you", question: "Continue?" };
+      if (i === 2) return { ...r, time: Date.now() };
+      return r;
+    }),
+  });
+  await waitFor(
+    () =>
+      rail(
+        'document.querySelector(".mini").classList.contains("status5") && document.querySelector("#count").textContent.includes("?")',
+      ),
+    "finished session keeps its slot and later question lights the counter",
+  );
+  const dockIds = await rail(
+    'Array.from(document.querySelectorAll(".mini"), b => b.dataset.id)',
+  );
+  assert.deepEqual(
+    dockIds,
+    data.rows.map((r) => r.id),
+  );
   await rail('document.querySelector("#more").click()');
   for (let i = 0; i < 50 && (!picker || picker.webContents.isLoading()); i++)
     await delay(100);
   await delay(350);
   const find = (code) => picker.webContents.executeJavaScript(code);
-  assert.equal(await find('document.querySelectorAll(".result").length'), 7);
+  assert.deepEqual(
+    await find(
+      'Array.from(document.querySelectorAll(".result"), b => b.dataset.id)',
+    ),
+    dockIds,
+  );
+  await find(
+    'document.querySelector("input").value="finished";document.querySelector("input").dispatchEvent(new Event("input"))',
+  );
+  assert.deepEqual(
+    await find(
+      'Array.from(document.querySelectorAll(".result"), b => b.dataset.id)',
+    ),
+    ["sample-0", "sample-5", "sample-8"],
+  );
   assert.equal(
     await find('document.querySelector("#inbox span").textContent'),
     "1",

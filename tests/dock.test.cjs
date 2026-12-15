@@ -2,11 +2,41 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   preferences,
+  trackUse,
+  ordered,
   dockRows,
   arrivals,
   bounds,
   beside,
 } = require("../app/dock.cjs");
+test("dock and picker keep turn order until another run starts", () => {
+  const a = { id: "a", status: "Running", time: 30 };
+  const b = { id: "b", status: "Running", time: 20 };
+  const rows = [b, a];
+  const last = new Map();
+  const sample = (now) => {
+    for (const r of rows) last.set(r.id, trackUse(last.get(r.id), r, now));
+    return ordered(rows, last);
+  };
+  assert.deepEqual(sample(40), [a, b]);
+  a.status = "Finished";
+  b.time = 50;
+  assert.deepEqual(sample(50), [a, b]);
+  const approval = {
+    id: "permission",
+    sourceId: "b",
+    status: "Needs you",
+    time: 51,
+  };
+  assert.deepEqual(ordered([approval, a], last), [a, approval]);
+  for (const status of ["Needs you", "Running", "Idle"]) {
+    b.status = status;
+    assert.deepEqual(sample(60), [a, b]);
+  }
+  b.status = "Running";
+  assert.deepEqual(sample(70), [b, a]);
+  assert.deepEqual(rows, [b, a]);
+});
 const screen = { x: -1600, y: 20, width: 1600, height: 900 };
 test("older dock config, malformed inputs and saved monitor selection", () => {
   const prefs = preferences({
