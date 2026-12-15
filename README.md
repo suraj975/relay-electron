@@ -39,6 +39,8 @@ Run packaging on the target OS. Each build creates a runnable application folder
 
 **Overview** groups by status. A question is visible in the session detail panel. Select a row to see the project, provider and available link. The app can open a session when the host registers the matching URL scheme. Use Ctrl or Command + F to search in Studio.
 
+**Opening minimized sessions.** On macOS and Windows, Relay asks the registered Claude or Codex app to open the session once, then attempts to restore its window on the original monitor. Windows skips the extra step when no single matching app process can be identified. The provider controls tab selection and the OS can restrict focus changes.
+
 **Rooms** places agents in a shared loft with lighting based on local time. Use the page arrows to see more sessions.
 
 ![Night room with fictional projects](docs/rooms.png)

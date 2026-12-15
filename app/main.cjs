@@ -391,6 +391,7 @@ function reveal(id) {
   if (id) win.webContents.send("focus-session", id);
 }
 const navigation = require("./navigation.cjs");
+const openSessionLink = require("./restore.cjs").providerOpener(app, shell);
 async function openProvider(row) {
   if (
     !demo &&
@@ -405,7 +406,7 @@ async function openProvider(row) {
     hasHandler: (link) =>
       !trayMode || !!app.getApplicationNameForProtocol(link),
     defer: (id) => broker?.decide(id, "defer"),
-    open: (link) => shell.openExternal(link),
+    open: openSessionLink,
   });
 }
 function trust(e) {

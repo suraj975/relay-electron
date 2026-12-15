@@ -100,3 +100,43 @@ test("primary dock clicks review approvals in Relay and fall back for ambiguous 
     "review test",
   ]);
 });
+
+test("restore uses the registered handler path and opens each approved link once", async () => {
+  const { providerOpener, restore } = require("../app/restore.cjs");
+  const calls = [];
+  const handler = "/Applications/Test Agent.app";
+  const app = {
+    getApplicationInfoForProtocol: async () => ({ path: handler }),
+  };
+  const shell = {
+    openExternal: async (link, opts) => calls.push([link, opts.activate]),
+  };
+  const raise = async (path, platform) => {
+    calls.push([path, platform]);
+    throw Error("unavailable");
+  };
+  const open = providerOpener(app, shell, "darwin", raise);
+  assert.equal(await openProvider(claude, { ...handlers([]), open }), true);
+  assert.deepEqual(calls, [
+    [claude.link, true],
+    [handler, "darwin"],
+  ]);
+  const launched = [];
+  for (const [path, platform] of [
+    [handler, "darwin"],
+    ["C:\\Apps\\Test Agent.exe", "win32"],
+    ["bad", "win32"],
+    [handler, "linux"],
+  ]) {
+    await restore(path, platform, async (exe, args, opts) =>
+      launched.push({ exe, args, opts }),
+    );
+  }
+  assert.equal(launched.length, 2);
+  assert.equal(launched[0].args.at(-1), handler);
+  assert.equal(launched[1].opts.env.RELAY_HANDLER, "C:\\Apps\\Test Agent.exe");
+  for (const { args, opts } of launched) {
+    assert.ok(opts.timeout);
+    assert.ok(!args.join(" ").includes(claude.link));
+  }
+});
