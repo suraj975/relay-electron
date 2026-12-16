@@ -20,20 +20,38 @@ function preferences(input = {}) {
     clean.filter = input.filter;
   return clean;
 }
-// Streaming, approval pauses and completion belong to the same run.
+// Keep request priority separate from work recency. A completion timestamp
+// should never promote a session, even after a late provider refresh.
 function trackUse(old, row, now) {
-  const resumed =
-    row.status === "Running" &&
-    old &&
-    !["Running", "Needs you"].includes(old.status);
-  return {
-    status: row.status,
-    usedAt: resumed ? now : (old?.usedAt ?? (row.time || now)),
-  };
+  const { status, questionId, question } = row;
+  const progress = row.workAt ?? row.time;
+  const initial = row.time || now;
+  let usedAt = old?.usedAt ?? initial;
+  if (old && status === "Running") {
+    if (old.status !== "Running") usedAt = now;
+    else if (progress > old.progress) usedAt = Math.max(usedAt, progress);
+  }
+  const sameRequest =
+    old?.status === "Needs you" &&
+    old.questionId === questionId &&
+    old.question === question;
+  const requestedAt = sameRequest ? old.requestedAt : old ? now : initial;
+  return { status, progress, usedAt, requestedAt, questionId, question };
 }
 function ordered(rows, last) {
-  const use = (r) => last.get(r.sourceId ?? r.id)?.usedAt ?? r.time;
-  return [...rows].sort((a, b) => use(b) - use(a) || a.id.localeCompare(b.id));
+  const rank = (r) => {
+    // Permission rows have their own request time and a temporary id.
+    const entry = last.get(r.id);
+    return (
+      (r.status === "Needs you" ? entry?.requestedAt : entry?.usedAt) ?? r.time
+    );
+  };
+  return [...rows].sort(
+    (a, b) =>
+      Number(b.status === "Needs you") - Number(a.status === "Needs you") ||
+      rank(b) - rank(a) ||
+      a.id.localeCompare(b.id),
+  );
 }
 function dockRows(rows, filter, now = Date.now()) {
   return rows.filter((r) => {

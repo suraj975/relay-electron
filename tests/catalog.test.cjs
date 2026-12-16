@@ -56,6 +56,8 @@ test("empty home, active Claude, waiting, terminal and expired event", (t) => {
   };
   fs.writeFileSync(f, JSON.stringify(record));
   assert.equal(scan(h).rows[0].status, "Running");
+  const firstSeen = scan(h).rows[0].time;
+  assert.equal(scan(h, new Map(), Date.now() + 10000).rows[0].time, firstSeen);
   fs.writeFileSync(f, JSON.stringify({ ...record, waitingFor: "choice" }));
   assert.equal(scan(h).rows[0].status, "Needs you");
   assert.match(scan(h).rows[0].link, /^claude:/);
@@ -169,6 +171,8 @@ test("fresh events keep a Windows rollout active even when its open file has a s
   assert.equal(get(now + 301000).status, "Idle");
   write(now + 302000, "item_completed");
   assert.equal(get(now + 303000).status, "Running");
+  write(now + 303100, "token_count");
+  assert.equal(get(now + 303200).workAt, now + 302000);
   write(now + 304000, "request_user_input_async", {
     call_id: "one",
     questions: [{ title: "Choose" }],

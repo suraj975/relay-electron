@@ -120,7 +120,6 @@ function permissions(home, changed, lifetime = 45000) {
         if (!row?.question) visible.delete(source);
         visible.set(id, {
           id,
-          sourceId: source,
           provider: name,
           status: "Needs you",
           title: "Review " + r.tool_name,

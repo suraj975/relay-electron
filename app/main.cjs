@@ -797,17 +797,31 @@ async function verify(w) {
   await waitFor(
     () =>
       rail(
-        'document.querySelector(".mini").classList.contains("status5") && document.querySelector("#count").textContent.includes("?")',
+        'document.querySelector(".mini").dataset.id === "sample-1" && document.querySelector("#count").textContent.includes("?")',
       ),
-    "finished session keeps its slot and later question lights the counter",
+    "new question moves to the front and lights the counter",
   );
-  const dockIds = await rail(
-    'Array.from(document.querySelectorAll(".mini"), b => b.dataset.id)',
-  );
+  const readOrder = () =>
+    rail('Array.from(document.querySelectorAll(".mini"), b => b.dataset.id)');
+  const dockIds = await readOrder();
   assert.deepEqual(
     dockIds,
-    data.rows.map((r) => r.id),
+    [1, 2, 0, 3, 4, 5, 6, 7, 8].map((i) => "sample-" + i),
   );
+  update({
+    ...data,
+    rows: data.rows.map((r, i) =>
+      i === 3 ? { ...r, status: "Finished", time: Date.now() } : r,
+    ),
+  });
+  await waitFor(
+    () =>
+      rail(
+        'document.querySelector(".mini[data-id=sample-3]").classList.contains("status5")',
+      ),
+    "lower session shows its completion in place",
+  );
+  assert.deepEqual(await readOrder(), dockIds);
   await rail('document.querySelector("#more").click()');
   for (let i = 0; i < 50 && (!picker || picker.webContents.isLoading()); i++)
     await delay(100);
@@ -826,7 +840,7 @@ async function verify(w) {
     await find(
       'Array.from(document.querySelectorAll(".result"), b => b.dataset.id)',
     ),
-    ["sample-0", "sample-5", "sample-8"],
+    ["sample-0", "sample-3", "sample-5", "sample-8"],
   );
   assert.equal(
     await find('document.querySelector("#inbox span").textContent'),

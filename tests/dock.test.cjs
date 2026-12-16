@@ -9,33 +9,40 @@ const {
   bounds,
   beside,
 } = require("../app/dock.cjs");
-test("dock and picker keep turn order until another run starts", () => {
+test("requests lead, fresh work follows and completion never promotes a row", () => {
   const a = { id: "a", status: "Running", time: 30 };
   const b = { id: "b", status: "Running", time: 20 };
-  const rows = [b, a];
+  const c = { id: "c", status: "Running", time: 10 };
+  const rows = [c, b, a];
   const last = new Map();
   const sample = (now) => {
     for (const r of rows) last.set(r.id, trackUse(last.get(r.id), r, now));
     return ordered(rows, last);
   };
-  assert.deepEqual(sample(40), [a, b]);
+  assert.deepEqual(sample(40), [a, b, c]);
   a.status = "Finished";
-  b.time = 50;
-  assert.deepEqual(sample(50), [a, b]);
-  const approval = {
-    id: "permission",
-    sourceId: "b",
-    status: "Needs you",
-    time: 51,
-  };
-  assert.deepEqual(ordered([approval, a], last), [a, approval]);
-  for (const status of ["Needs you", "Running", "Idle"]) {
-    b.status = status;
-    assert.deepEqual(sample(60), [a, b]);
-  }
+  a.time = 50;
+  assert.deepEqual(sample(50), [a, b, c]);
+  b.time = 60;
+  assert.deepEqual(sample(60), [b, a, c]);
+  const approval = { id: "permission", status: "Needs you", time: 61 };
+  assert.deepEqual(ordered([b, a, approval], last), [approval, b, a]);
+  c.status = "Needs you";
+  assert.deepEqual(sample(62), [c, b, a]);
+  a.status = "Running";
+  assert.deepEqual(sample(70), [c, a, b]);
+  b.status = "Needs you";
+  assert.deepEqual(sample(80), [b, c, a]);
+  c.time = 81;
+  assert.deepEqual(sample(81), [b, c, a]);
+  c.questionId = "new";
+  assert.deepEqual(sample(82), [c, b, a]);
   b.status = "Running";
-  assert.deepEqual(sample(70), [b, a]);
-  assert.deepEqual(rows, [b, a]);
+  assert.deepEqual(sample(90), [c, b, a]);
+  a.status = "Finished";
+  a.time = 100;
+  assert.deepEqual(sample(100), [c, b, a]);
+  assert.deepEqual(rows, [c, b, a]);
 });
 const screen = { x: -1600, y: 20, width: 1600, height: 900 };
 test("older dock config, malformed inputs and saved monitor selection", () => {

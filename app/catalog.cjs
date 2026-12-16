@@ -54,7 +54,14 @@ function alive(pid) {
     return e.code === "EPERM";
   }
 }
-const active = ["Running", "Idle", "Needs you", "Failed", "Finished", "Unknown"];
+const active = [
+  "Running",
+  "Idle",
+  "Needs you",
+  "Failed",
+  "Finished",
+  "Unknown",
+];
 function phase(input) {
   const p = String(input).toLowerCase();
   if (
@@ -101,7 +108,22 @@ function event(state, row) {
       type !== "thread_name_updated")
   ) {
     const at = Date.parse(row.timestamp);
-    if (Number.isFinite(at)) state.activityAt = at;
+    if (Number.isFinite(at)) {
+      state.activityAt = at;
+      if (
+        row.type === "response_item" ||
+        (row.type === "event_msg" &&
+          ![
+            "token_count",
+            "task_complete",
+            "turn_complete",
+            "turn_aborted",
+            "task_failed",
+          ].includes(type))
+      ) {
+        state.workAt = at;
+      }
+    }
   }
   if (row.type === "event_msg") {
     if (
@@ -263,7 +285,10 @@ function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
       v.name,
       v.cwd,
       v.waitingFor ? "Needs you" : phase(v.status),
-      Number(v.updatedAt) || now,
+      Math.max(Number(v.updatedAt) || 0, Number(v.statusUpdatedAt) || 0) ||
+        fs.statSync(path.join(claude, name), { throwIfNoEntry: false })
+          ?.mtimeMs ||
+        0,
       {
         link: /^local_[\w.-]+$/.test(desktop)
           ? "claude://claude.ai/epitaxy/" + desktop
@@ -316,6 +341,10 @@ function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
         if (status === "Finished" && age > 1800000) continue;
         if (status === "Running" && age > 300000) status = "Idle";
         add("Codex", r.id, r.label, r.cwd, status, activity, {
+          workAt:
+            state.workAt && state.workAt <= now + 60000
+              ? state.workAt
+              : undefined,
           link: "codex://threads/" + r.id,
           workingWhileWaiting: Boolean(
             state.request?.async && state.status === "Running" && age <= 300000,
