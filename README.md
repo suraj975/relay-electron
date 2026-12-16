@@ -61,6 +61,18 @@ On Windows, close Studio with **X** to keep the dock running in the tray. Click 
 
 Use **Show dock** in Studio or press **Ctrl+Shift+D** (**⌘⇧D** on Mac) while Relay is running. The gear in Studio or the dock opens **Floating dock** settings. The Windows tray menu also includes these settings. Drag the dotted grip between displays or edges and double-click to center. Relay remembers your position. If a monitor disconnects it uses the main display until the saved monitor returns.
 
+Choose **Expand on hover** (default), **Always expanded** or **Compact only** in **Floating dock → Expansion**. **Hover delay** sets how long to pause before expanding or previewing, from 0 to 1.5 seconds (default 0.3). **Freeze order while hovering** is on by default. It keeps click targets in place while statuses change and restores request priority when the pointer leaves the dock and card.
+
+A blue dot marks a recent **Finished** result you haven't opened through Relay. Hover to preview without clearing it. Open the result from Relay or choose **Mark as read** to clear the dot. Returning to work resets the marker for the next completion. Relay keeps up to 400 session IDs and completion timestamps locally. It can't tell whether you read the result directly in another app.
+
+The timer measures how long Relay has observed the current run. The preview can show Codex tool activity, reported plan steps or a short excerpt of the final reply. Details depend on the provider. A progress bar appears only with known counts. These details can be visible during screen sharing. Screenshots below use fictional sessions and sample progress.
+
+<p>
+  <img src="docs/dock-expanded.png" width="280" alt="Expanded dock with a waiting session and unread results">
+  <img src="docs/dock-live.png" width="280" alt="Live preview with reported steps and progress">
+  <img src="docs/dock-result.png" width="280" alt="Finished preview with Mark as read">
+</p>
+
 - The dock and quick search put pending approvals and questions first. New or updated work moves just below those requests. Finishing or becoming idle leaves a session in place. Quick search includes the last 30 minutes of completions before you type.
 - Choose **Labeled** or **Compact**, a display and an edge. **All** includes completions from the last 30 minutes. **Active** shows running, waiting and failed sessions. **Alerts** keeps waiting and failed sessions. These filters apply only to the dock.
 - **Auto-hide** leaves an edge handle. Hover or click to expand. New matching sessions, resumed work and alerts temporarily reveal it. New questions can surface again while the session is still waiting. Turning off **Animate robots** or enabling reduced motion disables the arrival effect.
@@ -99,5 +111,7 @@ Relay periodically checks shell process names, start times, owners, parent IDs a
 ```json
 {"provider":"Terminal","id":"build-12","title":"Compile assets","status":"running","cwd":"/projects/demo","updatedAt":1797150000,"ttl":120}
 ```
+
+Custom providers can optionally include a short `activity` label, `steps` (completed step names), numeric `completed` and `total`, and a `result` summary with optional `filesChanged` and `testsPassed` counts. The card shows up to two completed steps. Keep sensitive data out of these fields.
 
 This preview was exercised locally on Apple silicon. The workflow tests the catalog and packages on all three operating systems. CI cannot verify your host tool integration, URL handlers, or display placement.

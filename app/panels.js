@@ -81,15 +81,46 @@ function scheduleHide() {
     Math.max(1250, holdUntil - performance.now()),
   );
 }
+function activityLabel(r) {
+  if (r.status === "Needs you")
+    return r.approval
+      ? "Approval needed"
+      : r.question
+        ? "Question"
+        : "Needs you";
+  if (r.status === "Running") return r.preview?.label || "Running";
+  return r.status;
+}
+function age(time) {
+  if (!time) return "";
+  const m = Math.floor((Date.now() - time) / 60000);
+  return m < 1 ? "Now" : m < 60 ? m + "m" : Math.floor(m / 60) + "h";
+}
 function counter(rows) {
   const { compact } = snapshot;
   const pending = rows.filter((r) => r.status === "Needs you");
-  const waiting = pending.length;
+  const waiting = snapshot.pendingCount ?? pending.length;
+  const unread =
+    snapshot.unreadCount ?? rows.filter((r) => r.unread && !r.gone).length;
+  if (snapshot.wide) {
+    panel.classList.toggle("waiting", waiting > 0);
+    $(".grid").hidden = true;
+    $("#count").textContent = [
+      unread ? "●  " + unread + " unread" : "",
+      waiting ? waiting + " waiting" : "",
+      rows.length + " sessions",
+    ]
+      .filter(Boolean)
+      .join("   ·   ");
+    $("#count").classList.toggle("has-unread", !!unread);
+    return;
+  }
+  $("#count").classList.remove("has-unread");
   const slots = Math.round((innerHeight - 103) / (compact ? 44 : 72));
   panel.classList.toggle("waiting", waiting > 0);
   $(".grid").hidden = waiting > 0 || compact;
   $("#count").textContent = waiting
-    ? (pending[0].question ? "?  " : "!  ") + waiting
+    ? (pending[0]?.question ? "?  " : "!  ") + waiting
     : rows.length > slots
       ? "+" + (rows.length - slots)
       : "All";
@@ -97,33 +128,28 @@ function counter(rows) {
 function rail(rows) {
   const { tucked, compact } = snapshot;
   panel.classList.toggle("compact", compact);
+  panel.classList.toggle("wide", snapshot.wide);
   panel.classList.toggle("tucked", tucked);
   $("#handle").hidden = !tucked;
 
   const area = $(".rail"),
     offset = area.scrollTop;
   counter(rows);
-  // Streaming updates advance timestamps every second. Preserve the actual
-  // buttons, pointer capture and preview while their contents and order match.
-  if (
-    !arriving &&
-    rows.length === tiles.length &&
-    rows.every(
-      (r, i) =>
-        JSON.stringify({ ...r, time: tiles[i].row.time }) ===
-        JSON.stringify(tiles[i].row),
-    )
-  ) {
-    draw();
-    return;
-  }
-  unpeek();
+  // Preserve pointer capture, focus and the active card while fields change.
+  const existing = new Map(tiles.map((t) => [t.row.id, t]));
+  const reordered = rows.some((r, i) => tiles[i]?.row.id !== r.id);
+  if (reordered && !snapshot.held) unpeek();
   const counts = new Map();
   for (const r of rows) counts.set(r.project, (counts.get(r.project) || 0) + 1);
   const focused = document.activeElement?.dataset.id;
-  area.replaceChildren();
+  const ids = new Set(rows.map((r) => r.id));
+  for (const tile of tiles) if (!ids.has(tile.row.id)) tile.b.remove();
   tiles = rows.map((r, i) => {
-    const b = element("button", "mini status" + colors.indexOf(r.status));
+    const prev = existing.get(r.id);
+    const b = prev?.b ?? element("button", "mini");
+    b.className =
+      "mini status" + colors.indexOf(r.status) + (r.unread ? " unread" : "");
+    b.disabled = !!r.gone;
     b.dataset.id = r.id;
     const caption =
       r.provider === "Codex" ||
@@ -132,16 +158,34 @@ function rail(rows) {
       /-[0-9a-f]{6,}$/i.test(r.project)
         ? r.title
         : r.project;
-    const canvas = document.createElement("canvas");
-    const label = element("small", "", caption);
-    b.append(canvas, label);
+    const canvas = prev?.canvas ?? document.createElement("canvas");
+    if (!prev)
+      b.append(
+        canvas,
+        element("small", ""),
+        element("span", "summary"),
+        element("span", "time"),
+        element("span", "open", "↗"),
+        element("i", "dot"),
+      );
+    const label = b.querySelector("small");
+    label.textContent =
+      snapshot.wide &&
+      r.project &&
+      counts.get(r.project) === 1 &&
+      !/-[0-9a-f]{6,}$/i.test(r.project)
+        ? r.project
+        : caption;
+    b.querySelector(".summary").textContent = activityLabel(r);
+    b.querySelector(".time").textContent = age(r.time);
     b.setAttribute(
       "aria-label",
       [
         r.provider,
         r.title,
         r.project,
-        r.status,
+        activityLabel(r),
+        r.unread ? "Unread" : "",
         r.workingWhileWaiting ? "Running" : "",
         r.question,
         "Right-click for details",
@@ -155,7 +199,7 @@ function rail(rows) {
         if (!b.isConnected || snapshot.tucked) return;
         const rect = b.getBoundingClientRect();
         relay.act("peek", { id: r.id, center: rect.y + rect.height / 2 });
-      }, 180);
+      }, snapshot.hoverDelay);
     };
     b.onpointerenter = peek;
     b.onfocus = () => {
@@ -176,7 +220,7 @@ function rail(rows) {
       unpeek();
       relay.act("jump", r.id);
     };
-    area.append(b);
+    if (area.children[i] !== b) area.insertBefore(b, area.children[i] ?? null);
     if (focused === r.id) b.focus({ preventScroll: true });
     return { canvas, b, row: r, seed: i * 1.27 };
   });
@@ -187,7 +231,11 @@ function rail(rows) {
       ({ row }) =>
         row.status === "Running" && arriving?.changed.includes(row.id),
     );
-  if (target) target.b.scrollIntoView({ block: "nearest" });
+  if (
+    !snapshot.held &&
+    (target || (reordered && rows[0]?.status === "Needs you"))
+  )
+    area.scrollTop = 0;
   arriving = null;
   draw();
 }
@@ -257,6 +305,7 @@ function list(rows, reset) {
     );
     const status = element("span", "state status" + colors.indexOf(r.status));
     status.append(icon(r.status), r.history ? "History" : r.status);
+    if (r.unread) status.prepend(element("i", "dot"));
     b.append(provider, info, status);
     b.title = r.title;
     b.onclick = () => pick(r);
@@ -280,8 +329,21 @@ if (dock) {
     clearTimeout(hideTimer);
     relay.act("drag", e.clientY);
   };
-  panel.onpointerenter = () => clearTimeout(hideTimer);
+  panel.onpointerenter = () => {
+    clearTimeout(hideTimer);
+    relay.act("hover-in");
+  };
+  relay.focus((action) => {
+    if (action === "left") scheduleHide();
+  });
+  $("#searchDock").onclick = () => relay.act("switcher");
+  setInterval(() => {
+    if (snapshot?.wide)
+      for (const tile of tiles)
+        tile.b.querySelector(".time").textContent = age(tile.row.time);
+  }, 10000);
   panel.onpointerleave = () => {
+    relay.act("hover-out");
     unpeek();
     scheduleHide();
   };

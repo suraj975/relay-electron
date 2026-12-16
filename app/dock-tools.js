@@ -2,9 +2,17 @@
 const $ = (id) => document.getElementById(id);
 const isPreview =
   new URLSearchParams(location.search).get("mode") === "preview";
+let clock;
 function preview(row) {
   if (!row) return;
-  $("preview").hidden = false;
+  const card = $("preview");
+  card.hidden = false;
+  card.onpointerenter = () => relay.act("preview-enter", row.id);
+  card.onpointerleave = () => relay.act("preview-leave", row.id);
+  $("action").onclick = () => relay.act("preview-open", row.id);
+  $("markRead").onclick = () => relay.act("mark-read", row.id);
+  $("markRead").hidden = !row.unread;
+  $("age").hidden = !!row.unread;
   $("provider").textContent = row.provider;
   $("status").textContent = row.approval
     ? "Approval"
@@ -17,7 +25,44 @@ function preview(row) {
     { "Needs you": "waiting", Failed: "failed", Running: "running" }[
       row.status
     ] || "";
+  if (row.unread) {
+    $("status").textContent = "●  Unread";
+    $("status").className = "unread";
+  }
   $("title").textContent = row.title;
+  const info = row.preview || {};
+  const section = $("activity");
+  section.replaceChildren();
+  section.hidden =
+    !!row.question || !["Running", "Finished"].includes(row.status);
+  const line = (cls, value) => {
+    const el = document.createElement("div");
+    el.className = cls;
+    el.textContent = value;
+    section.append(el);
+    return el;
+  };
+  if (row.status === "Running") {
+    for (const s of info.steps || []) line("step", s);
+    const current = line("live", info.label || "Running");
+    if (info.total > 0) {
+      const counts = document.createElement("span");
+      counts.textContent = info.completed + " / " + info.total;
+      current.append(counts);
+      const bar = document.createElement("progress");
+      bar.max = info.total;
+      bar.value = info.completed;
+      section.append(bar);
+    }
+  } else if (row.status === "Finished") {
+    line("done", "✓  Finished");
+    if (info.result) line("result", info.result);
+    const stats = [
+      info.filesChanged != null ? info.filesChanged + " files changed" : "",
+      info.testsPassed != null ? info.testsPassed + " tests passed" : "",
+    ].filter(Boolean);
+    if (stats.length) line("stats", stats.join("    ·    "));
+  }
   $("project").textContent = [row.project, row.host]
     .filter(Boolean)
     .join(" · ");
@@ -30,7 +75,9 @@ function preview(row) {
       : row.host
         ? "Focus terminal ↗"
         : row.link
-          ? "Open session ↗"
+          ? row.status === "Finished"
+            ? "Open result ↗"
+            : "Open session ↗"
           : "Session details →";
   const minutes = Math.max(0, Math.floor((Date.now() - row.time) / 60000));
   $("age").textContent =
@@ -39,6 +86,21 @@ function preview(row) {
       : minutes < 60
         ? minutes + "m ago"
         : Math.floor(minutes / 60) + "h ago";
+  clearInterval(clock);
+  $("age").title = "";
+  if (row.runningSince) {
+    $("age").title = "Time observed running in Relay";
+    const tick = () => {
+      const seconds = Math.max(
+        0,
+        Math.floor((Date.now() - row.runningSince) / 1000),
+      );
+      $("age").textContent =
+        Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    };
+    tick();
+    clock = setInterval(tick, 1000);
+  }
   relay.act("preview-ready", row.id);
 }
 const groups = {
@@ -49,11 +111,15 @@ const groups = {
 function paint({ settings: s, displays, toggleAvailable }) {
   $("prefs").hidden = false;
   $("options").disabled = !s.on;
-  for (const k of ["on", "autoHide", "animate"]) $(k).checked = s[k];
+  for (const k of ["on", "autoHide", "animate", "freezeOrder"])
+    $(k).checked = s[k];
   for (const [k, values] of Object.entries(groups))
     values.forEach((v, i) =>
       $(k).children[i].setAttribute("aria-pressed", v === s[k]),
     );
+  $("expansion").value = s.expansion;
+  $("hoverDelay").value = s.hoverDelay;
+  $("delayLabel").textContent = (s.hoverDelay / 1000).toFixed(1) + " s";
   const display = $("display");
   display.replaceChildren(new Option("Main display", ""));
   for (const d of displays) display.add(new Option(d.name, String(d.id)));
@@ -72,10 +138,17 @@ function paint({ settings: s, displays, toggleAvailable }) {
 }
 if (!isPreview) {
   const change = (key, v) => relay.act("configure", { [key]: v });
-  for (const k of ["on", "autoHide", "animate"])
+  for (const k of ["on", "autoHide", "animate", "freezeOrder"])
     $(k).onchange = () => change(k, $(k).checked);
   for (const [k, values] of Object.entries(groups))
     values.forEach((v, i) => ($(k).children[i].onclick = () => change(k, v)));
+  $("expansion").onchange = () => change("expansion", $("expansion").value);
+  $("hoverDelay").oninput = () => {
+    $("delayLabel").textContent =
+      ($("hoverDelay").value / 1000).toFixed(1) + " s";
+  };
+  $("hoverDelay").onchange = () =>
+    change("hoverDelay", Number($("hoverDelay").value));
   $("display").onchange = () =>
     change(
       "display",

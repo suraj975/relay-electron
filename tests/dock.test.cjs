@@ -60,6 +60,9 @@ test("older dock config, malformed inputs and saved monitor selection", () => {
     display: -32,
     animate: false,
     compact: false,
+    expansion: "hover",
+    hoverDelay: 300,
+    freezeOrder: true,
     autoHide: false,
     filter: "All",
   });
@@ -142,4 +145,81 @@ test("both edges, compact sizing and preview placement on a secondary display", 
           );
         }
       }
+});
+test("expand inward on either edge, retain settings and freeze order but not status", () => {
+  const { frozen } = require("../app/dock.cjs");
+  const left = preferences({
+    expansion: "always",
+    hoverDelay: 2500,
+    freezeOrder: false,
+  });
+  assert.equal(left.hoverDelay, 1500);
+  assert.equal(left.freezeOrder, false);
+  assert.equal(bounds(screen, left, 5).width, 332);
+  assert.equal(bounds(screen, left, 5).x, screen.x + 6);
+  const right = bounds(screen, { ...left, right: true }, 5);
+  assert.equal(right.x + 332, screen.x + screen.width - 6);
+  const before = [{ id: "one" }, { id: "two" }],
+    now = [{ id: "new" }, { id: "two", status: "Finished" }];
+  assert.deepEqual(frozen(now, before), [
+    { id: "one", gone: true },
+    now[1],
+    now[0],
+  ]);
+});
+test("hover keeps a result unread, reopening a new run restores its dot", () => {
+  const { Receipts, activity, observe } = require("../app/dock-activity.cjs");
+  const row = { id: "job", time: 33, status: "Finished" };
+  const receipts = new Receipts();
+  assert(receipts.unread(row));
+  assert(receipts.mark(row));
+  const stored = new Receipts(JSON.parse(JSON.stringify([...receipts.read])));
+  assert(!stored.unread(row));
+  assert(!stored.mark(row));
+  stored.resetRunning([{ ...row, status: "Running" }]);
+  assert(stored.unread(row));
+  assert.equal(activity({ completed: 9, total: 3 }).completed, undefined);
+  const s = {};
+  observe(
+    s,
+    {
+      type: "function_call",
+      name: "exec_command",
+      arguments: '{"cmd":"npm test"}',
+    },
+    10,
+  );
+  assert.equal(s.preview.label, "Running tests");
+  observe(
+    s,
+    { type: "task_complete", last_agent_message: "Finished the tests." },
+    20,
+  );
+  assert.equal(s.preview.result, "Finished the tests.");
+  assert.equal(s.preview.completedAt, 20);
+});
+test("Codex plan steps survive tool events and clear on completion", () => {
+  const { observe } = require("../app/dock-activity.cjs");
+  const s = { status: "Running" };
+  observe(
+    s,
+    {
+      type: "function_call",
+      name: "update_plan",
+      arguments: JSON.stringify({
+        plan: [
+          { step: "Fix API", status: "completed" },
+          { step: "Verify fix", status: "in_progress" },
+        ],
+      }),
+    },
+    1,
+  );
+  assert.deepEqual(s.preview.steps, ["Fix API"]);
+  assert.equal(s.preview.label, "Verify fix");
+  observe(s, { type: "function_call", name: "apply_patch" }, 2);
+  assert.equal(s.preview.total, 2);
+  assert.equal(s.preview.completed, 1);
+  observe(s, { type: "task_complete" }, 3);
+  assert.equal(s.preview.total, undefined);
 });

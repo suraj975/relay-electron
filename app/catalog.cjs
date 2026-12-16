@@ -1,4 +1,5 @@
 const fs = require("node:fs");
+const { activity: previewInfo, observe } = require("./dock-activity.cjs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { StringDecoder } = require("node:string_decoder");
@@ -98,6 +99,8 @@ function event(state, row) {
   const p = row?.payload;
   if (!p) return;
   const type = p.type;
+  if (row.type === "event_msg" || row.type === "response_item")
+    observe(state, p, Date.parse(row.timestamp));
   // Windows may leave LastWriteTime unchanged until the rollout writer closes.
   // Only count activity within a turn, not a thread rename or settings update.
   if (
@@ -290,6 +293,10 @@ function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
           ?.mtimeMs ||
         0,
       {
+        preview: previewInfo({
+          ...v,
+          activity: v.activity || (v.status === "thinking" ? "Thinking" : ""),
+        }),
         link: /^local_[\w.-]+$/.test(desktop)
           ? "claude://claude.ai/epitaxy/" + desktop
           : null,
@@ -341,6 +348,7 @@ function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
         if (status === "Finished" && age > 1800000) continue;
         if (status === "Running" && age > 300000) status = "Idle";
         add("Codex", r.id, r.label, r.cwd, status, activity, {
+          preview: state.preview,
           workAt:
             state.workAt && state.workAt <= now + 60000
               ? state.workAt
@@ -383,6 +391,7 @@ function scan(home, cache = new Map(), now = Date.now(), terminals = []) {
       v.cwd,
       phase(v.status),
       v.updatedAt * 1000,
+      { preview: previewInfo(v) },
     );
   }
   return { rows: [...result.values()], warnings };

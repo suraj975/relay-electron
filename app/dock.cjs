@@ -6,13 +6,30 @@ const defaults = {
   animate: true,
   autoHide: false,
   compact: false,
+  expansion: "hover",
+  hoverDelay: 300,
+  freezeOrder: true,
   filter: "All",
 };
 
 function preferences(input = {}) {
   const clean = { ...defaults };
-  for (const k of ["on", "right", "animate", "autoHide", "compact"])
+  for (const k of [
+    "on",
+    "right",
+    "animate",
+    "autoHide",
+    "compact",
+    "freezeOrder",
+  ])
     if (typeof input?.[k] === "boolean") clean[k] = input[k];
+  if (["hover", "always", "never"].includes(input?.expansion))
+    clean.expansion = input.expansion;
+  if (Number.isFinite(input?.hoverDelay))
+    clean.hoverDelay = Math.max(
+      0,
+      Math.min(1500, Math.round(input.hoverDelay)),
+    );
   if (Number.isSafeInteger(input?.display)) clean.display = input.display;
   if (Number.isFinite(input?.fraction))
     clean.fraction = Math.min(1, Math.max(0, input.fraction));
@@ -36,7 +53,17 @@ function trackUse(old, row, now) {
     old.questionId === questionId &&
     old.question === question;
   const requestedAt = sameRequest ? old.requestedAt : old ? now : initial;
-  return { status, progress, usedAt, requestedAt, questionId, question };
+  const runningSince =
+    status === "Running" ? (old?.runningSince ?? now) : undefined;
+  return {
+    status,
+    progress,
+    usedAt,
+    requestedAt,
+    questionId,
+    question,
+    runningSince,
+  };
 }
 function ordered(rows, last) {
   const rank = (r) => {
@@ -84,7 +111,21 @@ function arrivals(before, rows) {
   }
   return { changed, alerts, reveal: added || resumed || alerts.length > 0 };
 }
-function bounds(a, prefs, count, tucked = false) {
+function frozen(rows, previous) {
+  const current = new Map(rows.map((r) => [r.id, r]));
+  const ids = new Set(previous.map((r) => r.id));
+  return [
+    ...previous.map((r) => current.get(r.id) ?? { ...r, gone: true }),
+    ...rows.filter((r) => !ids.has(r.id)),
+  ];
+}
+function bounds(
+  a,
+  prefs,
+  count,
+  tucked = false,
+  wide = prefs.expansion === "always",
+) {
   const size = prefs.compact ? 44 : 72;
   const slots = Math.min(
     count,
@@ -92,7 +133,7 @@ function bounds(a, prefs, count, tucked = false) {
     Math.max(1, Math.floor((a.height - 132) / size)),
   );
   const h = slots * size + 103;
-  const width = tucked ? 16 : size + 10;
+  const width = tucked ? 16 : wide ? Math.min(332, a.width - 12) : size + 10;
   const height = tucked ? 78 : h;
   const inset = tucked ? 0 : 6;
   return {
@@ -125,6 +166,7 @@ module.exports = {
   preferences,
   trackUse,
   ordered,
+  frozen,
   dockRows,
   arrivals,
   bounds,

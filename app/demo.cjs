@@ -26,6 +26,21 @@ module.exports = () => ({
       status,
       question,
       choices,
+      preview:
+        i === 1
+          ? {
+              label: "Running tests",
+              steps: ["Updated auth middleware", "Added regression tests"],
+              completed: 18,
+              total: 24,
+            }
+          : i === 5
+            ? {
+                result: "Rebuilt the search index.",
+                filesChanged: 3,
+                testsPassed: 12,
+              }
+            : undefined,
       time: Date.now() - 60000 * (i + 1),
     }),
   ),

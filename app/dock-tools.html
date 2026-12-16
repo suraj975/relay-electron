@@ -34,7 +34,30 @@
         </div>
         <label>Display<select id="display"></select></label>
         <div>
-          Dock style
+          Expansion
+          <select id="expansion" aria-label="Expansion">
+            <option value="hover">Expand on hover</option>
+            <option value="always">Always expanded</option>
+            <option value="never">Compact only</option>
+          </select>
+        </div>
+        <label
+          >Hover delay
+          <input
+            type="range"
+            id="hoverDelay"
+            min="0"
+            max="1500"
+            step="100" /><output id="delayLabel" for="hoverDelay"></output
+        ></label>
+        <label
+          >Freeze order while hovering<input
+            id="freezeOrder"
+            type="checkbox"
+            role="switch"
+        /></label>
+        <div>
+          Robot style
           <div class="group" id="compact" role="group" aria-label="Dock style">
             <button>Compact</button><button>Labeled</button>
           </div>
@@ -68,7 +91,12 @@
       <div id="project"></div>
       <p id="question"></p>
       <div id="choices"></div>
-      <footer><b id="action"></b><span id="age"></span></footer>
+      <section id="activity"></section>
+      <footer>
+        <button id="action"></button
+        ><button id="markRead" hidden>Mark as read</button
+        ><span id="age"></span>
+      </footer>
     </article>
   </body>
 </html>

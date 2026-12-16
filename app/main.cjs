@@ -3,6 +3,7 @@ const {
   BrowserWindow,
   ipcMain,
   screen,
+  nativeTheme,
   shell,
   globalShortcut,
   session,
@@ -35,6 +36,31 @@ let win,
 const windows = new Set();
 const settingsFile = path.join(app.getPath("userData"), "dock.json");
 const rail = require("./dock.cjs");
+const { Receipts } = require("./dock-activity.cjs");
+const receiptFile = path.join(app.getPath("userData"), "read-results.json");
+let receipts = new Receipts();
+if (!demo && !scanCheck) {
+  try {
+    receipts = new Receipts(JSON.parse(fs.readFileSync(receiptFile, "utf8")));
+  } catch {}
+}
+function saveReceipts() {
+  if (!demo && !scanCheck) {
+    try {
+      fs.writeFileSync(receiptFile, JSON.stringify([...receipts.read]), {
+        mode: 0o600,
+      });
+    } catch {
+      console.warn("Unable to save Relay read markers");
+    }
+  }
+}
+function markRead(row) {
+  if (row && receipts.mark(row)) {
+    saveReceipts();
+    broadcast();
+  }
+}
 let settings = rail.preferences();
 try {
   settings = rail.preferences(
@@ -46,6 +72,47 @@ let preferencesWindow,
   previewRow,
   tucked = false,
   dragOffset = null;
+let hovering = false,
+  hoverWide = false,
+  previewInside = false,
+  previewCenter = 0,
+  leaveTimer,
+  peekTimer,
+  hoverTimer,
+  resizeTimer,
+  renderedRows = [];
+function isWide() {
+  return (
+    settings.expansion === "always" ||
+    (settings.expansion === "hover" && hoverWide)
+  );
+}
+function enterDock() {
+  clearTimeout(leaveTimer);
+  if (hovering) return;
+  hovering = true;
+  if (settings.expansion === "hover" && !tucked)
+    hoverTimer = setTimeout(() => {
+      if (!hovering || dragOffset !== null || tucked) return;
+      hoverWide = true;
+      position(undefined, true);
+      broadcast();
+    }, settings.hoverDelay);
+}
+function leaveDock() {
+  clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => {
+    if (previewInside || dragOffset !== null) return;
+    hovering = false;
+    clearTimeout(hoverTimer);
+    hidePreview();
+    const shrink = hoverWide;
+    hoverWide = false;
+    if (shrink) position(undefined, true);
+    broadcast();
+    dock?.webContents.send("focus-session", "left");
+  }, 240);
+}
 let previousRows = [],
   arrival = { seq: 0, changed: [], alerts: [] },
   toggleAvailable = true;
@@ -69,9 +136,11 @@ function update(next) {
         status: row.status,
         at: demo ? row.time : now,
       });
-    entries.set(row.id, rail.trackUse(old, row, now));
+    const use = rail.trackUse(old, row, now);
+    entries.set(row.id, use);
   }
   last = entries;
+  if (receipts.resetRunning(next.rows)) saveReceipts();
   events = events
     .filter((e) => now - e.at < 1800000)
     .sort((a, b) => b.at - a.at)
@@ -83,7 +152,13 @@ function update(next) {
 function snapshot() {
   return {
     ...data,
-    rows: broker?.rows(data.rows) ?? data.rows,
+    rows: (broker?.rows(data.rows) ?? data.rows).map((r) =>
+      receipts.unread(r)
+        ? { ...r, unread: true }
+        : r.status === "Running"
+          ? { ...r, runningSince: last.get(r.id)?.runningSince }
+          : r,
+    ),
     warnings: data.warnings.concat(broker?.warnings ?? []),
     events,
     demo,
@@ -97,6 +172,9 @@ function dockState(state) {
     rows: rail.dockRows(state.rows, settings.filter),
     animate: settings.animate,
     compact: settings.compact,
+    wide: isWide(),
+    hoverDelay: settings.hoverDelay,
+    freezeOrder: settings.freezeOrder,
     autoHide: settings.autoHide,
     tucked,
     arrival,
@@ -106,7 +184,18 @@ function dockState(state) {
 function panelState(sender, state) {
   if (sender === dock?.webContents) {
     const view = dockState(state);
-    return { ...view, rows: rail.ordered(view.rows, last) };
+    const sorted = rail.ordered(view.rows, last);
+    renderedRows =
+      hovering && settings.freezeOrder
+        ? rail.frozen(sorted, renderedRows).slice(0, renderedRows.length)
+        : sorted;
+    return {
+      ...view,
+      rows: renderedRows,
+      pendingCount: sorted.filter((r) => r.status === "Needs you").length,
+      unreadCount: sorted.filter((r) => r.unread).length,
+      held: hovering && settings.freezeOrder,
+    };
   }
   if (sender === picker?.webContents) {
     const rows = rail.ordered(state.rows, last);
@@ -139,16 +228,15 @@ function broadcast() {
     arrival = { ...delta, seq: arrival.seq + 1 };
     if (delta.reveal) tucked = false;
   }
-  if (
-    previewRow &&
-    !state.rows.some(
-      (r) =>
-        r.id === previewRow.id &&
-        JSON.stringify({ ...r, time: previewRow.time }) ===
-          JSON.stringify(previewRow),
-    )
-  )
-    hidePreview();
+  if (previewRow) {
+    const fresh = dockState(state).rows.find((r) => r.id === previewRow.id);
+    if (!fresh) hidePreview();
+    else if (JSON.stringify(fresh) !== JSON.stringify(previewRow)) {
+      previewRow = fresh;
+      placePreview();
+      preview.webContents.send("snapshot", fresh);
+    }
+  }
   if (settings.on && dock && !dock.isDestroyed() && dragOffset === null)
     position();
   if (tray) {
@@ -169,9 +257,17 @@ function windowFor(mode) {
   const panel = mode !== "studio";
   const compact = mode === "dock";
   const w = new BrowserWindow({
-    width: prefs ? 480 : peek ? 326 : compact ? 82 : panel ? 510 : 1260,
+    width: prefs ? 480 : peek ? 340 : compact ? 82 : panel ? 510 : 1260,
     useContentSize: prefs,
-    height: prefs ? 604 : peek ? 252 : compact ? 535 : panel ? 542 : 800,
+    height: prefs
+      ? Math.min(756, screen.getPrimaryDisplay().workArea.height - 60)
+      : peek
+        ? 252
+        : compact
+          ? 535
+          : panel
+            ? 542
+            : 800,
     minWidth: panel ? 0 : 820,
     minHeight: panel ? 0 : 570,
     title: prefs ? "Floating dock" : "Relay Desktop",
@@ -210,20 +306,58 @@ function windowFor(mode) {
 function position(
   display = screen.getAllDisplays().find((d) => d.id === settings.display) ||
     screen.getPrimaryDisplay(),
+  animate = false,
 ) {
-  if (!dock || dock.isDestroyed()) return;
+  if (!dock || dock.isDestroyed() || (resizeTimer && !animate)) return;
   const next = rail.bounds(
     display.workArea,
     settings,
-    dockState(snapshot()).rows.length,
+    hovering && settings.freezeOrder
+      ? renderedRows.length
+      : dockState(snapshot()).rows.length,
     tucked,
+    isWide(),
   );
   const current = dock.getBounds();
+  if (
+    animate &&
+    settings.animate &&
+    !nativeTheme.prefersReducedMotion &&
+    current.width !== next.width
+  ) {
+    clearInterval(resizeTimer);
+    const start = Date.now();
+    resizeTimer = setInterval(() => {
+      const t = Math.min(1, (Date.now() - start) / 170);
+      if (t >= 1 || !dock || dock.isDestroyed() || dragOffset !== null) {
+        clearInterval(resizeTimer);
+        resizeTimer = null;
+        if (dragOffset === null) position();
+        placePreview();
+        return;
+      }
+      const width = Math.round(
+        next.width + (current.width - next.width) * Math.pow(1 - t, 3),
+      );
+      dock.setBounds({
+        ...next,
+        width,
+        x: settings.right ? next.x + next.width - width : next.x,
+      });
+      placePreview();
+    }, 16);
+    return;
+  }
   // Fractional Windows display scales can round the width or height up by one.
   if (Object.keys(next).some((k) => Math.abs(current[k] - next[k]) > 1))
     dock.setBounds(next);
 }
 function hidePreview() {
+  clearTimeout(peekTimer);
+  if (previewInside) {
+    previewInside = false;
+    leaveDock();
+  }
   previewRow = null;
   preview?.hide();
 }
@@ -239,22 +373,34 @@ function showPreview({ id, center } = {}) {
     return;
   const row = dockState(snapshot()).rows.find((r) => r.id === id);
   if (!row) return;
+  previewCenter = center;
   previewRow = row;
   if (!preview) {
     preview = windowFor("preview");
-    preview.setIgnoreMouseEvents(true);
+    if (smoke) preview.setIgnoreMouseEvents(true);
     preview.on("closed", () => {
       preview = null;
       previewRow = null;
     });
   }
+  placePreview();
+  preview.webContents.send("snapshot", row);
+}
+function placePreview() {
+  if (!dock || !preview || !previewRow) return;
   const rect = dock.getBounds(),
     area = screen.getDisplayMatching(rect).workArea;
-  const height = row.question ? 236 : 162;
+  const row = previewRow;
+  const height = row.question
+    ? 265
+    : row.status === "Finished"
+      ? 268
+      : row.status === "Running"
+        ? 274
+        : 190;
   preview.setBounds(
-    rail.beside(area, rect, settings.right, center, 326, height),
+    rail.beside(area, rect, settings.right, previewCenter, 340, height),
   );
-  preview.webContents.send("snapshot", row);
 }
 function openSettings() {
   hidePreview();
@@ -350,6 +496,11 @@ function options() {
   ]).popup();
 }
 function toggleDock(on) {
+  hovering = hoverWide = previewInside = false;
+  clearTimeout(leaveTimer);
+  clearTimeout(hoverTimer);
+  clearInterval(resizeTimer);
+  resizeTimer = null;
   settings.on = on;
   tucked = false;
   dragOffset = null;
@@ -451,10 +602,34 @@ ipcMain.handle("decision", (e, id, behavior) => {
 ipcMain.handle("action", async (e, type, id) => {
   if (!trust(e)) return false;
   if (e.sender === preview?.webContents) {
+    if (!previewRow || id !== previewRow.id) return false;
+    if (type === "preview-enter") {
+      clearTimeout(peekTimer);
+      previewInside = true;
+      enterDock();
+      return true;
+    }
+    if (type === "preview-leave") {
+      previewInside = false;
+      leaveDock();
+      return true;
+    }
+    if (type === "mark-read" || type === "preview-open") {
+      const row = dockState(snapshot()).rows.find((r) => r.id === id);
+      if (!row) return false;
+      markRead(row);
+      if (type === "mark-read") return true;
+      hidePreview();
+      return navigation.activate(row, {
+        details: false,
+        demo,
+        openProvider,
+        reveal,
+      });
+    }
     // A newly loaded window can be ready before the asynchronous row arrives.
     // Ignore late renders after the pointer moved off this robot.
-    if (type !== "preview-ready" || !previewRow || id !== previewRow.id)
-      return false;
+    if (type !== "preview-ready") return false;
     preview.showInactive();
     return true;
   }
@@ -480,23 +655,40 @@ ipcMain.handle("action", async (e, type, id) => {
     return true;
   }
   if (e.sender === dock?.webContents) {
+    if (type === "hover-in") {
+      enterDock();
+      return true;
+    }
+    if (type === "hover-out") {
+      leaveDock();
+      return true;
+    }
     if (type === "peek") {
       showPreview(id);
       return true;
     }
     if (type === "unpeek") {
-      hidePreview();
+      clearTimeout(peekTimer);
+      peekTimer = setTimeout(() => {
+        if (!previewInside) hidePreview();
+      }, 240);
       return true;
     }
     if (type === "tuck" || type === "expand") {
       if (!settings.autoHide || !settings.on || dragOffset !== null)
         return false;
+      if (type === "tuck" && previewInside) return false;
       tucked = type === "tuck";
+      hoverWide = false;
+      hovering = false;
+      clearTimeout(hoverTimer);
+      if (!tucked) enterDock();
       hidePreview();
       broadcast();
       return true;
     }
     if (type === "drag" && Number.isFinite(id)) {
+      clearTimeout(hoverTimer);
       hidePreview();
       dragOffset = Math.min(30, Math.max(0, id));
       return true;
@@ -508,6 +700,7 @@ ipcMain.handle("action", async (e, type, id) => {
   ) {
     const row = snapshot().rows.find((r) => r.id === id);
     if (!row) return false;
+    markRead(row);
     picker?.hide();
     hidePreview();
     return navigation.activate(row, {
@@ -552,6 +745,7 @@ ipcMain.handle("action", async (e, type, id) => {
     if (type === "pick") {
       const row = snapshot().rows.find((r) => r.id === id);
       if (!row) return false;
+      markRead(row);
       picker.hide();
       return navigation.activate(row, {
         details: !!row.question,
@@ -584,13 +778,25 @@ ipcMain.handle("action", async (e, type, id) => {
   }
   if (type === "save" && e.sender === dock?.webContents) {
     dragOffset = null;
+    const mouse = screen.getCursorScreenPoint(),
+      rect = dock.getBounds();
+    if (
+      mouse.x < rect.x ||
+      mouse.x >= rect.x + rect.width ||
+      mouse.y < rect.y ||
+      mouse.y >= rect.y + rect.height
+    )
+      leaveDock();
     notifySettings();
     position();
     save();
     return true;
   }
   if (type === "open" && e.sender === win?.webContents) {
-    return openProvider(snapshot().rows.find((r) => r.id === id));
+    const row = snapshot().rows.find((r) => r.id === id);
+    const opened = await openProvider(row);
+    if (opened) markRead(row);
+    return opened;
   }
   return false;
 });
@@ -675,6 +881,81 @@ async function verify(w) {
     data.rows[0].question,
   );
   await capture(preview, "preview");
+  const card = (code) => preview.webContents.executeJavaScript(code);
+  await rail(
+    'document.querySelector("#dock").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await waitFor(
+    () => Math.abs(dock.getBounds().width - 332) <= 1,
+    "hover expands",
+  );
+  await rail(
+    'document.querySelector("[data-id=sample-1]").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await waitFor(
+    () => card('document.querySelector("progress")?.value===18'),
+    "measured progress",
+  );
+  await capture(dock, "expanded");
+  await capture(preview, "live");
+  const beforeHover = data;
+  update({
+    ...data,
+    rows: data.rows.map((r, i) =>
+      i === 1
+        ? { ...r, preview: { ...r.preview, completed: 21 } }
+        : i === 7
+          ? { ...r, status: "Needs you" }
+          : r,
+    ),
+  });
+  await waitFor(
+    () => card('document.querySelector("progress")?.value===21'),
+    "progress updates while hovering",
+  );
+  assert.equal(
+    await rail('document.querySelector(".mini").dataset.id'),
+    "sample-0",
+  );
+  update(beforeHover);
+  await rail(
+    'document.querySelector("[data-id=sample-5]").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await waitFor(
+    () => card('!document.querySelector("#markRead").hidden'),
+    "unread preview",
+  );
+  await rail(
+    'document.querySelector("#dock").dispatchEvent(new PointerEvent("pointerleave"))',
+  );
+  await card(
+    'document.querySelector("#preview").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await delay(320);
+  assert(preview.isVisible());
+  await capture(preview, "result");
+  await card('document.querySelector("#markRead").click()');
+  await waitFor(
+    () =>
+      rail(
+        '!document.querySelector("[data-id=sample-5]").classList.contains("unread")',
+      ),
+    "clear unread",
+  );
+  await card(
+    'document.querySelector("#preview").dispatchEvent(new PointerEvent("pointerleave"))',
+  );
+  await waitFor(
+    () => !preview.isVisible() && Math.abs(dock.getBounds().width - 82) <= 1,
+    "collapse after card exit",
+  );
+  await rail(
+    'document.querySelector(".mini").dispatchEvent(new PointerEvent("pointerenter"))',
+  );
+  await waitFor(
+    () => preview?.isVisible() && previewRow?.id === "sample-0",
+    "preview again",
+  );
   await rail('window.hoveredButton = document.querySelector(".mini"); true');
   update({
     ...data,
@@ -703,6 +984,26 @@ async function verify(w) {
     "enabled dock",
   );
   await capture(preferencesWindow, "dock-settings");
+  await prefs(
+    'document.querySelector("#expansion").value="always";document.querySelector("#expansion").dispatchEvent(new Event("change"))',
+  );
+  await waitFor(
+    () => Math.abs(dock.getBounds().width - 332) <= 1,
+    "always expanded",
+  );
+  await prefs(
+    'document.querySelector("#expansion").value="never";document.querySelector("#expansion").dispatchEvent(new Event("change"))',
+  );
+  await waitFor(
+    () => Math.abs(dock.getBounds().width - 82) <= 1,
+    "compact only",
+  );
+  await prefs('document.querySelector("#freezeOrder").click()');
+  await waitFor(() => !settings.freezeOrder, "live reordering");
+  await prefs(
+    'document.querySelector("#hoverDelay").value=100;document.querySelector("#hoverDelay").dispatchEvent(new Event("change"))',
+  );
+  await waitFor(() => settings.hoverDelay === 100, "delay settings");
   await prefs('document.querySelector("#right button:last-child").click()');
   await waitFor(() => settings.right, "move to right edge");
   await prefs('document.querySelector("#filter button:nth-child(2)").click()');
