@@ -15,6 +15,7 @@ const fs = require("node:fs"),
   path = require("node:path"),
   os = require("node:os");
 const { Worker } = require("node:worker_threads");
+const { isDeepStrictEqual } = require("node:util");
 const smoke = process.argv.includes("--smoke");
 const demo = smoke || process.argv.includes("--demo");
 const scanCheck = process.argv.includes("--scan-check");
@@ -96,7 +97,7 @@ function enterDock() {
       if (!hovering || dragOffset !== null || tucked) return;
       hoverWide = true;
       position(undefined, true);
-      broadcast();
+      broadcast(true);
     }, settings.hoverDelay);
 }
 function leaveDock() {
@@ -109,7 +110,7 @@ function leaveDock() {
     const shrink = hoverWide;
     hoverWide = false;
     if (shrink) position(undefined, true);
-    broadcast();
+    broadcast(true);
     dock?.webContents.send("focus-session", "left");
   }, 240);
 }
@@ -121,12 +122,19 @@ function save() {
 }
 let data = { rows: [], warnings: [] },
   events = [],
-  last = new Map();
+  last = new Map(),
+  nextExpiry = Infinity;
 function update(next) {
-  const now = Date.now(),
-    entries = new Map();
+  const now = Date.now();
+  // Continue scanning at full speed, but don't re-sort and send identical
+  // snapshots. Events and finished rows can expire without a provider update.
+  if (ready && now < nextExpiry && isDeepStrictEqual(next, data)) return;
+  const entries = new Map();
+  nextExpiry = Infinity;
   for (const row of next.rows) {
     const old = last.get(row.id);
+    if (row.status === "Finished" && row.time + 1800000 > now)
+      nextExpiry = Math.min(nextExpiry, row.time + 1800000);
     if (old?.status !== row.status)
       events.unshift({
         id: row.id,
@@ -145,6 +153,8 @@ function update(next) {
     .filter((e) => now - e.at < 1800000)
     .sort((a, b) => b.at - a.at)
     .slice(0, 400);
+  if (events.length)
+    nextExpiry = Math.min(nextExpiry, events.at(-1).at + 1800000);
   data = next;
   ready = true;
   broadcast();
@@ -217,7 +227,14 @@ function configState() {
     })),
   };
 }
-function broadcast() {
+// A hidden picker or minimized Studio needs just the latest snapshot when
+// restored. Send it before any pending focus/selection command.
+const stale = new WeakSet();
+function catchUp(w) {
+  if (!stale.delete(w)) return;
+  w.webContents.send("snapshot", panelState(w.webContents, snapshot()));
+}
+function broadcast(dockOnly = false) {
   const state = snapshot();
   const delta = rail.arrivals(
     rail.dockRows(previousRows, settings.filter),
@@ -238,8 +255,8 @@ function broadcast() {
     }
   }
   if (settings.on && dock && !dock.isDestroyed() && dragOffset === null)
-    position();
-  if (tray) {
+    position(undefined, false, state);
+  if (tray && !dockOnly) {
     const rows = state.rows,
       pending = rows.filter((r) => r.status === "Needs you").length;
     tray.setToolTip(
@@ -248,6 +265,12 @@ function broadcast() {
   }
   for (const w of windows) {
     if (w.isDestroyed() || w === preview || w === preferencesWindow) continue;
+    if (dockOnly && w !== dock) continue;
+    if (!w.isVisible() || w.isMinimized()) {
+      stale.add(w);
+      continue;
+    }
+    stale.delete(w);
     w.webContents.send("snapshot", panelState(w.webContents, state));
   }
 }
@@ -289,6 +312,8 @@ function windowFor(mode) {
     },
   });
   windows.add(w);
+  w.on("show", () => catchUp(w));
+  w.on("restore", () => catchUp(w));
   w.on("closed", () => windows.delete(w));
   w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   w.webContents.on("will-navigate", (e) => e.preventDefault());
@@ -307,6 +332,7 @@ function position(
   display = screen.getAllDisplays().find((d) => d.id === settings.display) ||
     screen.getPrimaryDisplay(),
   animate = false,
+  state,
 ) {
   if (!dock || dock.isDestroyed() || (resizeTimer && !animate)) return;
   const next = rail.bounds(
@@ -314,7 +340,7 @@ function position(
     settings,
     hovering && settings.freezeOrder
       ? renderedRows.length
-      : dockState(snapshot()).rows.length,
+      : dockState(state ?? snapshot()).rows.length,
     tucked,
     isWide(),
   );
@@ -339,6 +365,7 @@ function position(
       const width = Math.round(
         next.width + (current.width - next.width) * Math.pow(1 - t, 3),
       );
+      if (width === dock.getBounds().width) return;
       dock.setBounds({
         ...next,
         width,
@@ -398,9 +425,17 @@ function placePreview() {
       : row.status === "Running"
         ? 274
         : 190;
-  preview.setBounds(
-    rail.beside(area, rect, settings.right, previewCenter, 340, height),
+  const next = rail.beside(
+    area,
+    rect,
+    settings.right,
+    previewCenter,
+    340,
+    height,
   );
+  const current = preview.getBounds();
+  if (Object.keys(next).some((key) => next[key] !== current[key]))
+    preview.setBounds(next);
 }
 function openSettings() {
   hidePreview();
@@ -455,6 +490,7 @@ function switcher(beside = false) {
     width,
     height,
   });
+  catchUp(picker);
   picker.show();
   picker.focus();
   picker.webContents.send("focus-session", "search");
@@ -551,6 +587,7 @@ function reveal(id) {
     win.once("ready-to-show", () => reveal(id));
     return;
   }
+  catchUp(win);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
@@ -630,7 +667,7 @@ ipcMain.handle("action", async (e, type, id) => {
     // A newly loaded window can be ready before the asynchronous row arrives.
     // Ignore late renders after the pointer moved off this robot.
     if (type !== "preview-ready") return false;
-    preview.showInactive();
+    if (!preview.isVisible()) preview.showInactive();
     return true;
   }
   if (e.sender === preferencesWindow?.webContents) {
@@ -684,7 +721,7 @@ ipcMain.handle("action", async (e, type, id) => {
       clearTimeout(hoverTimer);
       if (!tucked) enterDock();
       hidePreview();
-      broadcast();
+      broadcast(true);
       return true;
     }
     if (type === "drag" && Number.isFinite(id)) {
@@ -1030,6 +1067,10 @@ async function verify(w) {
     () => rail('!document.querySelector("#handle").hidden'),
     "edge handle",
   );
+  assert(
+    await rail("animationTimer === undefined"),
+    "tucked dock stops drawing",
+  );
   // A title may change while the dock is hidden. Reuse those buttons on expand.
   update({
     ...data,
@@ -1159,6 +1200,33 @@ async function verify(w) {
     "result-1",
   );
   picker.hide();
+  // Unchanged polls are silent. Hidden windows must catch up before a jump.
+  await rail("window.polls = 0; relay.observe(() => window.polls++); true");
+  await run("window.polls = 0; relay.observe(() => window.polls++); true");
+  w.hide();
+  update(structuredClone(data));
+  const fresh = {
+    ...data,
+    rows: data.rows.map((row, i) =>
+      i === 0 ? { ...row, title: "Updated while hidden" } : row,
+    ),
+  };
+  update(fresh);
+  await waitFor(
+    () => rail("snapshot.rows.some(r => r.title === 'Updated while hidden')"),
+    "visible dock still updates",
+  );
+  assert.equal(await rail("window.polls"), 1);
+  assert.equal(await run("window.polls"), 0);
+  reveal(fresh.rows[0].id);
+  await waitFor(
+    () =>
+      run(
+        "document.querySelector('#details h2')?.textContent === 'Updated while hidden'",
+      ),
+    "restored Studio focuses the latest session",
+  );
+  assert.equal(await run("window.polls"), 1);
   toggleDock(false);
   console.log(
     "PASS rendered 9 samples, navigation, project and text filters, rooms, timeline, details, dock settings, preview and repeated alerts",
@@ -1176,9 +1244,8 @@ else
       if (demo) update(require("./demo.cjs")());
       else {
         if (process.platform === "win32" && !scanCheck)
-          broker = require("./permissions.cjs").permissions(
-            os.homedir(),
-            broadcast,
+          broker = require("./permissions.cjs").permissions(os.homedir(), () =>
+            broadcast(),
           );
         worker = new Worker(path.join(__dirname, "worker.cjs"), {
           workerData: os.homedir(),

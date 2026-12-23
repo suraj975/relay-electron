@@ -2,7 +2,16 @@
 const $ = (id) => document.getElementById(id);
 const isPreview =
   new URLSearchParams(location.search).get("mode") === "preview";
-let clock;
+let clock, tick;
+function syncClock() {
+  clearInterval(clock);
+  clock = undefined;
+  if (!document.hidden && tick) {
+    tick();
+    clock = setInterval(tick, 1000);
+  }
+}
+if (isPreview) document.onvisibilitychange = syncClock;
 function preview(row) {
   if (!row) return;
   const card = $("preview");
@@ -86,11 +95,11 @@ function preview(row) {
       : minutes < 60
         ? minutes + "m ago"
         : Math.floor(minutes / 60) + "h ago";
-  clearInterval(clock);
+  tick = undefined;
   $("age").title = "";
   if (row.runningSince) {
     $("age").title = "Time observed running in Relay";
-    const tick = () => {
+    tick = () => {
       const seconds = Math.max(
         0,
         Math.floor((Date.now() - row.runningSince) / 1000),
@@ -98,9 +107,8 @@ function preview(row) {
       $("age").textContent =
         Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
     };
-    tick();
-    clock = setInterval(tick, 1000);
   }
+  syncClock();
   relay.act("preview-ready", row.id);
 }
 const groups = {

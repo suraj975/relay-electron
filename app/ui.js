@@ -157,8 +157,15 @@ function render() {
         states.indexOf(a.status) - states.indexOf(b.status) || b.time - a.time,
     );
   const list = view === "timeline" ? snapshot.events : rows;
-  const projects = [...new Set(list.map((r) => r.project))].sort();
-  if (!projects.includes(project)) project = "";
+  const counts = new Map();
+  const attention = new Set();
+  const sessionIds = new Set(rows.map((row) => row.id));
+  for (const r of list) {
+    counts.set(r.project, (counts.get(r.project) ?? 0) + 1);
+    if (r.status === states[0]) attention.add(r.project);
+  }
+  const projects = [...counts.keys()].sort();
+  if (!counts.has(project)) project = "";
   const visible = list.filter(
     (r) =>
       (!project || r.project === project) &&
@@ -176,7 +183,7 @@ function render() {
   const side = $("aside");
   side.replaceChildren(el("h4", "", "Workspace"));
   for (const p of ["", ...projects]) {
-    const matches = list.filter((r) => !p || r.project === p);
+    const waiting = p ? attention.has(p) : attention.size > 0;
     const b = btn("", "project " + (project === p ? "on" : ""), () => {
       project = p;
       page = 0;
@@ -185,11 +192,7 @@ function render() {
     });
     b.append(
       el("span", "", p || "All projects"),
-      el(
-        "small",
-        matches.some((r) => r.status === states[0]) ? "attention" : "",
-        matches.length,
-      ),
+      el("small", waiting ? "attention" : "", p ? counts.get(p) : list.length),
     );
     side.append(b);
     if (!p) side.append(el("h4", "", "Projects"));
@@ -298,7 +301,7 @@ function render() {
   } else if (view === "timeline") {
     for (const r of filtered) {
       const b = btn("", "change " + tone(r), () => detail(r.id));
-      b.disabled = !rows.some((row) => row.id === r.id);
+      b.disabled = !sessionIds.has(r.id);
       b.append(
         el("time", "", new Date(r.at).toLocaleTimeString()),
         el("b", "status", r.status),
@@ -400,4 +403,14 @@ function receive(next) {
 }
 relay.observe(receive);
 relay.read().then(receive);
-setInterval(render, 60000);
+let refreshOnShow = false;
+setInterval(() => {
+  if (document.hidden) refreshOnShow = true;
+  else render();
+}, 60000);
+document.onvisibilitychange = () => {
+  if (!document.hidden && refreshOnShow) {
+    refreshOnShow = false;
+    render();
+  }
+};

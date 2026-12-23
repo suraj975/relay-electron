@@ -50,17 +50,47 @@ let snapshot,
   picked = "",
   tiles = [];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-function draw() {
-  if (document.hidden) return;
-  const animate = snapshot?.animate !== false && !reduced.matches;
-  const t = animate ? performance.now() / 1000 : 0;
-  for (const { canvas, b, row, seed } of tiles) {
+const railArea = $(".rail");
+let animationTimer;
+function drawingEnabled() {
+  return snapshot?.showDock && !snapshot.tucked && !document.hidden;
+}
+function draw(frame = false) {
+  // When tucked, every button has zero geometry. Testing its position
+  // would incorrectly treat every hidden session as visible.
+  if (!drawingEnabled()) return;
+  const animate = snapshot.animate && !reduced.matches;
+  const now = performance.now();
+  const t = animate ? now / 1000 : 0;
+  const height = snapshot.compact ? 44 : 72;
+  const top = Math.max(0, railArea.scrollTop);
+  const start = Math.floor(top / height);
+  const end = Math.min(
+    tiles.length,
+    Math.ceil((top + railArea.clientHeight) / height),
+  );
+  for (let i = start; i < end; i++) {
+    const tile = tiles[i];
+    const { canvas, b, row, seed } = tile;
+    const over = b.matches(":hover");
     if (
-      b.offsetTop + b.offsetHeight < $(".rail").scrollTop ||
-      b.offsetTop > $(".rail").scrollTop + $(".rail").clientHeight
+      frame === true &&
+      !over &&
+      (row.status === "Idle" || row.status === "Unknown") &&
+      now - tile.paintedAt < 190
     )
       continue;
-    paintRobot(canvas, row, t + seed, b.matches(":hover"));
+    paintRobot(canvas, row, t + seed, over);
+    tile.paintedAt = now;
+  }
+}
+function syncAnimation() {
+  const active = drawingEnabled() && snapshot.animate && !reduced.matches;
+  if (active && !animationTimer)
+    animationTimer = setInterval(() => draw(true), 1000 / 16);
+  if (!active && animationTimer) {
+    clearInterval(animationTimer);
+    animationTimer = undefined;
   }
 }
 let hideTimer,
@@ -125,16 +155,64 @@ function counter(rows) {
       ? "+" + (rows.length - slots)
       : "All";
 }
+function createTile(id) {
+  const b = element("button", "mini");
+  const canvas = document.createElement("canvas");
+  const label = element("small", "");
+  const summary = element("span", "summary");
+  const time = element("span", "time");
+  b.dataset.id = id;
+  b.append(
+    canvas,
+    label,
+    summary,
+    time,
+    element("span", "open", "↗"),
+    element("i", "dot"),
+  );
+  const peek = () => {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(() => {
+      if (!b.isConnected || b.disabled || !drawingEnabled()) return;
+      const rect = b.getBoundingClientRect();
+      relay.act("peek", { id: id, center: rect.y + rect.height / 2 });
+    }, snapshot.hoverDelay);
+  };
+  b.onpointerenter = peek;
+  b.onfocus = () => {
+    if (b.matches(":focus-visible")) peek();
+  };
+  b.onblur = b.onpointerleave = unpeek;
+  b.oncontextmenu = (event) => {
+    event.preventDefault();
+    clearTimeout(previewTimer);
+    relay.act("details", id);
+  };
+  b.onclick = () => {
+    clearTimeout(previewTimer);
+    relay.act("jump", id);
+  };
+  return { b, canvas, label, summary, time };
+}
+function setText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
 function rail(rows) {
   const { tucked, compact } = snapshot;
+  if (tucked || !snapshot.showDock) clearTimeout(previewTimer);
   panel.classList.toggle("compact", compact);
   panel.classList.toggle("wide", snapshot.wide);
   panel.classList.toggle("tucked", tucked);
   $("#handle").hidden = !tucked;
 
-  const area = $(".rail"),
+  const area = railArea,
     offset = area.scrollTop;
   counter(rows);
+  if (tucked || !snapshot.showDock) {
+    arriving = null;
+    syncAnimation();
+    return;
+  }
   // Preserve pointer capture, focus and the active card while fields change.
   const existing = new Map(tiles.map((t) => [t.row.id, t]));
   const reordered = rows.some((r, i) => tiles[i]?.row.id !== r.id);
@@ -145,84 +223,46 @@ function rail(rows) {
   const ids = new Set(rows.map((r) => r.id));
   for (const tile of tiles) if (!ids.has(tile.row.id)) tile.b.remove();
   tiles = rows.map((r, i) => {
-    const prev = existing.get(r.id);
-    const b = prev?.b ?? element("button", "mini");
-    b.className =
+    const tile = existing.get(r.id) ?? createTile(r.id);
+    const { b } = tile;
+    const className =
       "mini status" + colors.indexOf(r.status) + (r.unread ? " unread" : "");
-    b.disabled = !!r.gone;
-    b.dataset.id = r.id;
-    const caption =
-      r.provider === "Codex" ||
-      !r.project ||
-      counts.get(r.project) > 1 ||
-      /-[0-9a-f]{6,}$/i.test(r.project)
-        ? r.title
-        : r.project;
-    const canvas = prev?.canvas ?? document.createElement("canvas");
-    if (!prev)
-      b.append(
-        canvas,
-        element("small", ""),
-        element("span", "summary"),
-        element("span", "time"),
-        element("span", "open", "↗"),
-        element("i", "dot"),
-      );
-    const label = b.querySelector("small");
-    label.textContent =
-      snapshot.wide &&
+    if (b.className !== className) b.className = className;
+    if (b.disabled !== !!r.gone) b.disabled = !!r.gone;
+    const showProject =
+      (snapshot.wide || r.provider !== "Codex") &&
       r.project &&
       counts.get(r.project) === 1 &&
-      !/-[0-9a-f]{6,}$/i.test(r.project)
-        ? r.project
-        : caption;
-    b.querySelector(".summary").textContent = activityLabel(r);
-    b.querySelector(".time").textContent = age(r.time);
-    b.setAttribute(
-      "aria-label",
-      [
-        r.provider,
-        r.title,
-        r.project,
-        activityLabel(r),
-        r.unread ? "Unread" : "",
-        r.workingWhileWaiting ? "Running" : "",
-        r.question,
-        "Right-click for details",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    );
-    const peek = () => {
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(() => {
-        if (!b.isConnected || snapshot.tucked) return;
-        const rect = b.getBoundingClientRect();
-        relay.act("peek", { id: r.id, center: rect.y + rect.height / 2 });
-      }, snapshot.hoverDelay);
-    };
-    b.onpointerenter = peek;
-    b.onfocus = () => {
-      if (b.matches(":focus-visible")) peek();
-    };
-    b.onblur = b.onpointerleave = unpeek;
+      !/-[0-9a-f]{6,}$/i.test(r.project);
+    const activity = activityLabel(r);
+    setText(tile.label, showProject ? r.project : r.title);
+    setText(tile.summary, activity);
+    setText(tile.time, age(r.time));
+    const description = [
+      r.provider,
+      r.title,
+      r.project,
+      activity,
+      r.unread ? "Unread" : "",
+      r.workingWhileWaiting ? "Running" : "",
+      r.question,
+      "Right-click for details",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (b.getAttribute("aria-label") !== description)
+      b.setAttribute("aria-label", description);
     if (
       arriving?.changed.includes(r.id) &&
       snapshot.animate &&
       !reduced.matches
     )
       b.classList.add("arriving");
-    b.oncontextmenu = (event) => {
-      event.preventDefault();
-      relay.act("details", r.id);
-    };
-    b.onclick = () => {
-      unpeek();
-      relay.act("jump", r.id);
-    };
     if (area.children[i] !== b) area.insertBefore(b, area.children[i] ?? null);
     if (focused === r.id) b.focus({ preventScroll: true });
-    return { canvas, b, row: r, seed: i * 1.27 };
+    tile.row = r;
+    tile.seed = i * 1.27;
+    return tile;
   });
   area.scrollTop = offset;
   const target =
@@ -237,6 +277,7 @@ function rail(rows) {
   )
     area.scrollTop = 0;
   arriving = null;
+  syncAnimation();
   draw();
 }
 function choose(id, scroll) {
@@ -338,9 +379,8 @@ if (dock) {
   });
   $("#searchDock").onclick = () => relay.act("switcher");
   setInterval(() => {
-    if (snapshot?.wide)
-      for (const tile of tiles)
-        tile.b.querySelector(".time").textContent = age(tile.row.time);
+    if (drawingEnabled() && snapshot.wide)
+      for (const tile of tiles) setText(tile.time, age(tile.row.time));
   }, 10000);
   panel.onpointerleave = () => {
     relay.act("hover-out");
@@ -360,19 +400,21 @@ if (dock) {
   $("#gear").append(icon("gear"));
   $("#gear").onclick = () => relay.act("settings");
   $("#more").onclick = () => relay.act("switcher");
+  let lastHeight = innerHeight;
   window.onresize = () => {
-    if (snapshot) counter(tiles.map((t) => t.row));
+    // Expansion changes width only. Robot canvases and slot counts stay fixed.
+    if (lastHeight === innerHeight) return;
+    lastHeight = innerHeight;
+    if (snapshot) counter(snapshot.rows);
     draw();
   };
   $(".rail").onscroll = () => {
     unpeek();
     draw();
   };
-  setInterval(() => {
-    if (snapshot?.animate && !reduced.matches) draw();
-  }, 1000 / 16);
-  $(".rail").onpointerover = $(".rail").onpointerout = draw;
-  document.onvisibilitychange = () => {
+  railArea.onpointerover = railArea.onpointerout = draw;
+  reduced.onchange = document.onvisibilitychange = () => {
+    syncAnimation();
     draw();
     scheduleHide();
   };
